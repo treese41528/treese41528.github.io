@@ -160,8 +160,8 @@ Part 3: Simulation Study — CI vs. PI Coverage
      switch(dist,
             normal   = matrix(rnorm(N*n, 0, sigma), N),
             uniform  = {rng <- sqrt(12)*sigma; matrix(runif(N*n, -rng/2, rng/2), N)},
-            lognormal= {sdlog <- sqrt(log(1+sigma^2));
-            matrix(rlnorm(N*n, 0, sdlog) - exp(sdlog^2/2), N)},
+            lognormal= {sdlog <- sqrt(log(1+sigma^2));   # mean 1, SD sigma
+            matrix(rlnorm(N*n, -sdlog^2/2, sdlog) - 1, N)},   # shifted to mean 0
             stop("Unknown distribution"))
    }
    
@@ -202,7 +202,7 @@ Part 3: Simulation Study — CI vs. PI Coverage
        # ------------------ intervals -------------------------------
        se_mean <- s * sqrt(1/n + (x0 - xbar)^2 / Sxx)
        se_pred <- s * sqrt(1 + 1/n + (x0 - xbar)^2 / Sxx)
-       t_mult  <- qt(1 - alpha/2, df = n - 2)
+       t_mult  <- qt(alpha/2, df = n - 2, lower.tail = FALSE)
        
        CI_low  <- yhat - t_mult * se_mean
        CI_high <- yhat + t_mult * se_mean
@@ -423,6 +423,8 @@ Part 5: Diamonds Data Analysis
 
 **Question 3:** The **diamonds** data set, included in the ``ggplot2`` package, contains detailed information on 53,940 round-cut diamonds. Each observation corresponds to a single diamond and includes both physical characteristics and pricing information.
 
+**About the data:** Hadley Wickham, the author of ``ggplot2``, has said that he created this data set in February 2007 by scraping the diamond listings on the website diamondse.info (see `his note on the R-help mailing list <https://stat.ethz.ch/pipermail/r-help/2023-April/477276.html>`__). The prices are therefore online asking prices from 2007, not a random sample of diamond sales, and conclusions describe diamonds listed on that site at that time.
+
 .. flat-table::
    :header-rows: 1
    :widths: 15 55 30
@@ -629,7 +631,7 @@ This is now a linear relationship between :math:`\log(Y)` and :math:`\log(x)`.
      stat_function(fun = dnorm,
                    args = list(mean = res_mu_log, sd = res_sigma_log),
                    color = "blue", linewidth = 1) +
-     labs(title = "Histogram of Residuals — Log-Log Model",
+     labs(title = "Histogram of Residuals: Log-Log Model",
           x = "Residual", y = "Density") +
      theme_minimal()
    
@@ -637,7 +639,7 @@ This is now a linear relationship between :math:`\log(Y)` and :math:`\log(x)`.
    ggplot(d_small, aes(sample = resids_log)) +
      stat_qq(alpha = 0.5) +
      stat_qq_line(color = "red") +
-     labs(title = "QQ-plot of Residuals — Log-Log Model") +
+     labs(title = "QQ-plot of Residuals: Log-Log Model") +
      theme_minimal()
 
 **Assumption Assessment (Log-Log Scale):**
@@ -666,7 +668,7 @@ This is now a linear relationship between :math:`\log(Y)` and :math:`\log(x)`.
      - 
      - 
 
-**Comparison:** In one or two sentences, describe how the log-log transformation affected the assumption diagnostics.
+**v. Comparison:** In one or two sentences, describe how the log-log transformation affected the assumption diagnostics.
 
 |
 |
@@ -690,9 +692,9 @@ This is now a linear relationship between :math:`\log(Y)` and :math:`\log(x)`.
 
    *"A 1% increase in carat is associated with approximately a ____% increase in price."*
 
-**d)** Perform the full four-step hypothesis test for the slope of the log-log model at :math:`\alpha = 0.01`.
+**d)** Perform the full four-step hypothesis test at :math:`\alpha = 0.01`, either by performing an :math:`F`-test or by testing the population slope directly.
 
-**Step 1:** State the parameter of interest. (Skip)
+**Step 1:** State the parameter of interest.
 
 **Step 2:** State the hypotheses.
 
@@ -751,12 +753,12 @@ This is now a linear relationship between :math:`\log(Y)` and :math:`\log(x)`.
      - 
      - 
 
-**f)** Compute the coefficient of determination for the log-log model and compare it to the original model.
+**f)** Compute the coefficient of determination and explain what it tells us in the context of the problem. Then compare it with the original model's :math:`R^2`.
 
 .. code-block:: r
 
    # Compare R-squared values
-   R2_orig <- summary(fit_orig)$r.squared
+   R2_orig <- summary(fit)$r.squared   # fit is the original model from part (a)
    R2_log <- summary(fit_log)$r.squared
    
    cat("Original model (price ~ carat):     R² =", round(R2_orig, 4), "\n")
@@ -773,12 +775,12 @@ This is now a linear relationship between :math:`\log(Y)` and :math:`\log(x)`.
 |
 |
 
-**g)** Graphically construct confidence and prediction bands for the **log-log model**.
+**g)** Graphically construct confidence and prediction bands for the **log-log model** using ggplot.
 
-   i. Construct **90% confidence bands** for the mean log(price) across the observed range of log(carat).
-   ii. Construct **90% prediction bands** for individual log(price) values across the same range.
-   iii. Superimpose on one plot: scatterplot of the log-transformed data, fitted line, and both bands.
-   iv. **Compare** the bands to those you would have obtained from the original model. Why are prediction intervals from the log-log model more trustworthy?
+   i. Construct **90% confidence bands** for the mean price across the observed range of carat (<1). On the log-log scale this is a band for the mean log(price) across the observed range of log(carat); back-transformed, it describes the median price.
+   ii. Construct **90% prediction bands** for individual diamond prices across the same range. On the log-log scale these are bands for individual log(price) values.
+   iii. Superimpose on one plot: scatterplot of the log-transformed data, fitted line, the two confidence-band curves, and the two prediction-band curves. Use different colors or linetypes and include a legend.
+   iv. **Compare** the two bands in one or two sentences. Why is the prediction band wider? Which assumptions must be especially trustworthy for the prediction band to attain its advertised 90% coverage? Why do they hold better for the log-log model than for the original model?
 
 .. code-block:: r
 
@@ -806,18 +808,24 @@ This is now a linear relationship between :math:`\log(Y)` and :math:`\log(x)`.
      # Scatter points (log-log scale)
      geom_point(data = d_small, aes(x = log_carat, y = log_price),
                 alpha = 0.25, size = 1) +
-     # Prediction band (wide, light blue) — plot first so it's behind
+     # Prediction band (wide, light blue): plot first so it is behind.
+     # Mapping fill inside aes() is what makes ggplot draw a legend.
      geom_ribbon(data = band_df,
-                 aes(x = log_carat, ymin = pred_lwr, ymax = pred_upr),
-                 fill = "lightblue", alpha = 0.5) +
+                 aes(x = log_carat, ymin = pred_lwr, ymax = pred_upr,
+                     fill = "90% prediction band"),
+                 alpha = 0.5) +
      # Confidence band (narrow, dark blue)
      geom_ribbon(data = band_df,
-                 aes(x = log_carat, ymin = conf_lwr, ymax = conf_upr),
-                 fill = "darkblue", alpha = 0.6) +
+                 aes(x = log_carat, ymin = conf_lwr, ymax = conf_upr,
+                     fill = "90% confidence band"),
+                 alpha = 0.6) +
      # Fitted line
      geom_line(data = band_df, aes(x = log_carat, y = fit),
                linewidth = 1.5, color = "black") +
-     labs(title = "90% Confidence (dark) & Prediction (light) Bands — Log-Log Model",
+     scale_fill_manual(name = NULL,
+                       values = c("90% prediction band" = "lightblue",
+                                  "90% confidence band" = "darkblue")) +
+     labs(title = "90% Confidence and Prediction Bands: Log-Log Model",
           x = "Log(Carat)", y = "Log(Price)") +
      theme_minimal()
 
