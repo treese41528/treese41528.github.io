@@ -1,4 +1,10 @@
 """
+HISTORICAL (June 2026) — kept for provenance of the Section 6.4 annotation sweep.
+Part A below requested embeddings from the GenAI Studio gateway, which has no
+embeddings endpoint, so this script no longer runs end to end. The Section 6.2
+numbers and figures are now computed from local embeddings: see
+build_local_embedding_fixtures.py and ../ch6_2_embeddings/.
+
 STAT 418 · Chapter 6 — FULL-SWEEP compute over the real reviews corpus.
 
 Embeds the FULL corpus (9,000 real Amazon reviews) once with the course model and

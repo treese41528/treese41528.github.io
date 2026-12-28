@@ -57,7 +57,11 @@ def main() -> None:
         beta = pm.Normal("beta", mu=0, sigma=10, shape=X.shape[1])
         eta = pm.math.dot(X, beta)
         pm.Bernoulli("y_obs", p=pm.math.sigmoid(eta), observed=y)
-        idata = pm.sample(2000, tune=3000, chains=4, random_seed=42,
+        # init="adapt_diag" starts every chain at the prior mean. Age is in years, so with
+        # PyMC's default jittered start the linear predictor can begin near +/-80 and, for
+        # many seeds, NUTS never recovers (every draw divergent). Centring and scaling Age
+        # (Section 5.2) cures the same problem.
+        idata = pm.sample(2000, tune=3000, chains=4, random_seed=42, init="adapt_diag",
                           target_accept=0.99, progressbar=False)
 
     # --- Slide 77: convergence summary (one row per coefficient) ---

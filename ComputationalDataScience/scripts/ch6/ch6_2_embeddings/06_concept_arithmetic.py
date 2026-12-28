@@ -9,8 +9,9 @@ This is the demo behind the §6.2 caveat box. It contrasts three things:
      parallel. Our positive control. It also shows the well-known catch
      (Drozd et al. 2016; Nissim et al. 2020): the result depends on *excluding*
      the three input words; without that, the nearest vector is often an input.
-  2. CONTEXTUAL embeddings (GenAI Studio, e.g. llama3.2) — where the same additive
-     arithmetic is far noisier and the gender offsets are only weakly parallel.
+  2. CONTEXTUAL embeddings (the local sentence-embedding model used in the rest
+     of the chapter, plus a second one for comparison) — where the gender
+     offsets are far less parallel than in the static vectors.
   3. THREE ways to model the male->female relation — an additive offset, an
      orthogonal rotation (Procrustes), and a learned linear map — scored
      leave-one-out, on two models, showing there is no single "right" operator.
@@ -21,30 +22,20 @@ parallel *translation* that contextual embeddings only approximate. See §6.2
 (superposition). Refs: Mikolov et al. 2013; Drozd et al. 2016; Nissim et al.
 2020; Allen & Hospedales 2019; Ethayarajh 2019.
 
-Prereqs / run: see 01_generate.py for the GenAI Studio setup. This script ALSO
-needs gensim for the static-vector control (the one place we step outside the
-genai_studio SDK):
+Embeddings are computed locally (see 01_generate.py); no API key is needed. This
+script ALSO needs gensim for the static-vector control:
     pip install gensim
-The first run downloads a ~128 MB GloVe model, then caches it.
+The first run downloads a ~128 MB GloVe model and a second small embedding model
+(all-MiniLM-L6-v2, about 90 MB), then caches both.
 """
 from __future__ import annotations
-
-import os
-import sys
 
 import numpy as np
 from numpy.linalg import lstsq, norm, svd
 
-from genai_studio import GenAIStudio
-from genai_studio.agents import RateLimiter
-
-EMBED_MODEL = "llama3.2:latest"                       # primary contextual model
-COMPARE_MODELS = ["llama3.2:latest", "phi4:latest"]   # to show model-dependence
-
-# GenAI Studio caps at ~20 requests/min and SILENTLY drops bursts (no 429s);
-# pace every gateway call through the SDK's RateLimiter.
-RPM = 20
-limiter = RateLimiter(RPM)
+EMBED_MODEL = "BAAI/bge-small-en-v1.5"                # the chapter's embedding model
+COMPARE_MODELS = [EMBED_MODEL,                        # to show model-dependence
+                  "sentence-transformers/all-MiniLM-L6-v2"]
 
 # Classic gender analogy pairs (male -> female).
 PAIRS = [
@@ -136,7 +127,7 @@ def static_word2vec_control() -> None:
     print("    -> an input word ('king') usually still ranks first; the clean result")
     print("       depends on the exclusion rule.")
 
-    # Offset parallelism on the same gender pairs, to compare against GenAI Studio.
+    # Offset parallelism on the same gender pairs, to compare against the contextual models.
     have = [(m, f) for m, f in PAIRS if m in kv and f in kv]
     males = np.array([kv[m] for m, _ in have])
     females = np.array([kv[f] for _, f in have])
@@ -144,22 +135,22 @@ def static_word2vec_control() -> None:
           f"  (static vectors -> strongly parallel, so `+/-` works)")
 
 
-def contextual_genai_studio() -> None:
-    """The same arithmetic on contextual embeddings from GenAI Studio."""
-    if not os.environ.get("GENAI_STUDIO_API_KEY"):
-        print("  [skipped] GENAI_STUDIO_API_KEY not set — see 01_first_chat.py.")
+def contextual_local_models() -> None:
+    """The same arithmetic on contextual embeddings from local sentence-embedding models."""
+    try:
+        from sentence_transformers import SentenceTransformer
+    except ImportError:
+        print("  [skipped] sentence-transformers not installed — see 01_generate.py.")
         return
 
-    ai = GenAIStudio()
     words = sorted({w for pair in PAIRS for w in pair})
     n = len(PAIRS)
 
     for model in COMPARE_MODELS:
         try:
-            ai.select_model(model)
-            limiter.acquire()
-            vecs = dict(zip(words, [np.array(v, float) for v in ai.embed(words)]))
-        except Exception as exc:  # model may not expose embeddings
+            embedder = SentenceTransformer(model)
+            vecs = dict(zip(words, embedder.encode(words).astype(float)))
+        except Exception as exc:  # e.g. no network for the one-time download
             print(f"\n  [{model}] skipped ({str(exc)[:60]})")
             continue
 
@@ -168,12 +159,10 @@ def contextual_genai_studio() -> None:
         add, rot, lin = loo_accuracy(males, females)
 
         print(f"\n  [{model}]")
-        if model == COMPARE_MODELS[0]:
-            ranked = analogy(vecs, "man", "king", "woman",
-                             [w for w in words if w not in {"man", "king", "woman"}])
-            print(f"    king - man + woman  ->  {ranked[0]}  (next: {', '.join(ranked[1:4])})")
-        print(f"    gender-offset parallelism: {offset_parallelism(males, females):+.3f}"
-              f"  (contextual -> only weakly parallel)")
+        ranked = analogy(vecs, "man", "king", "woman",
+                         [w for w in words if w not in {"man", "king", "woman"}])
+        print(f"    king - man + woman  ->  {ranked[0]}  (next: {', '.join(ranked[1:4])})")
+        print(f"    gender-offset parallelism: {offset_parallelism(males, females):+.3f}")
         print(f"    LOO top-1 (chance {1 / n:.0%}):  "
               f"additive={add}/{n}  rotation={rot}/{n}  linear-map={lin}/{n}")
 
@@ -185,20 +174,20 @@ def main() -> None:
     static_word2vec_control()
 
     print("\n" + "=" * 72)
-    print("2) CONTEXTUAL embeddings (GenAI Studio) — the same arithmetic, noisier")
+    print("2) CONTEXTUAL embeddings (local sentence-embedding models)")
     print("=" * 72)
-    contextual_genai_studio()
+    contextual_local_models()
 
     print("\n" + "=" * 72)
     print("Takeaway")
     print("=" * 72)
     print("Relationships ARE encoded geometrically, but `+/-` assumes a clean parallel")
-    print("translation. Static word vectors satisfy that (offsets parallel, analogy")
-    print("works); contextual embeddings only approximate it (offsets weakly parallel).")
-    print("A rotation can match the additive offset, but learned maps overfit with few")
-    print("pairs, and which operator wins varies by model (compare the two above) — there")
-    print("is no single 'right' operator. See §6.2 and §6.10 Further Reading (superposition).")
-
+    print("translation. Static word vectors come closest to that (offsets strongly")
+    print("parallel); the contextual sentence embeddings are roughly half as parallel,")
+    print("so the same arithmetic is only an approximation there. Which operator")
+    print("recovers the relation best also varies by model (compare the two above) —")
+    print("there is no single 'right' operator. See §6.2 and §6.10 Further Reading")
+    print("(superposition).")
 
 if __name__ == "__main__":
     main()

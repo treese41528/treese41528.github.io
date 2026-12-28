@@ -8,26 +8,18 @@ chunks from each strategy and compares their average similarity to the full
 document — a quantitative look at which strategy best preserves meaning
 (Exercise 6.3.2).
 
-The chunking itself needs no API; the embedding comparison runs only if
-GENAI_STUDIO_API_KEY is set.
+Nothing here needs an API key: the chunking is pure Python, and the embedding
+comparison uses the local embedding model from Section 6.2
+(BAAI/bge-small-en-v1.5, see ../ch6_2_embeddings/01_generate.py).
 
-Prereqs / run: see ../ch6_1_foundations/01_first_chat.py. (numpy for the comparison.)
+Prereqs: pip install -r ../requirements.txt
+Run:     python 02_chunking_strategies.py
 """
 from __future__ import annotations
 
-import os
-
 import numpy as np
 
-from genai_studio import GenAIStudio
-from genai_studio.agents import RateLimiter
-
-EMBED_MODEL = "llama3.2:latest"
-
-# GenAI Studio caps at ~20 requests/min and SILENTLY drops bursts (no 429s);
-# pace every gateway call through the SDK's RateLimiter.
-RPM = 20
-limiter = RateLimiter(RPM)
+EMBED_MODEL = "BAAI/bge-small-en-v1.5"
 
 
 def chunk_fixed_size(text: str, chunk_size: int = 500) -> list:
@@ -104,20 +96,18 @@ def main() -> None:
         print(f"  Chunk {i} ({len(chunk.split())} words): {chunk.splitlines()[0]}")
 
     # --- Which strategy best preserves the document's meaning? (Exercise 6.3.2) ---
-    if not os.environ.get("GENAI_STUDIO_API_KEY"):
-        print("\n[embedding comparison skipped - set GENAI_STUDIO_API_KEY to run it]")
+    try:
+        from sentence_transformers import SentenceTransformer
+    except ImportError:
+        print("\n[embedding comparison skipped - pip install sentence-transformers to run it]")
         return
-    ai = GenAIStudio()
-    ai.select_model(EMBED_MODEL)
-    limiter.acquire()
-    doc_emb = ai.embed(STRUCTURED_TEXT)
+    embedder = SentenceTransformer(EMBED_MODEL)
+    doc_emb = embedder.encode(STRUCTURED_TEXT)
     print(f"\nAvg chunk-to-document cosine similarity by strategy ({EMBED_MODEL}):")
     for name, chunks in [("fixed", chunk_fixed_size(STRUCTURED_TEXT, 40)),
                          ("overlap", chunk_with_overlap(STRUCTURED_TEXT, 40, 8)),
                          ("semantic", semantic)]:
-        limiter.acquire()
-        embs = ai.embed(chunks)
-        sims = [GenAIStudio.cosine_similarity(doc_emb, e) for e in embs]
+        sims = embedder.encode(chunks) @ doc_emb      # unit-length vectors: dot = cosine
         print(f"  {name:8s}: {len(chunks)} chunks, avg similarity {np.mean(sims):.4f}")
 
 

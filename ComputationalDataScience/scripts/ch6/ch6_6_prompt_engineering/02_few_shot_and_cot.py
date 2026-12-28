@@ -4,8 +4,12 @@ Script 02: Few-shot prompting and chain-of-thought reasoning.
 
 Two high-leverage techniques. Few-shot prompting shows the model a few labeled
 examples so it infers the pattern. Chain-of-thought (CoT) asks the model to reason
-step by step before answering - which on multi-step problems can flip a wrong
-direct answer into a right one and lets you verify each step.
+step by step before answering, which makes each step checkable and on harder
+multi-step problems can change a wrong direct answer.
+
+On the t-test used here gemma3:12b is right with or without CoT: on 21 Nov 2026 the
+one-word prompt below returned a bare "Yes" in 10 of 10 runs. So compare what you can
+verify in the two replies, not which one is correct.
 
 Prereqs / run: see ../ch6_1_foundations/01_first_chat.py for setup.
 """
@@ -46,6 +50,7 @@ STATS_QUESTION = ("A researcher collects 50 samples from a population with unkno
                   "The sample mean is 23.4 and the sample standard deviation is 5.2. Is "
                   "there evidence that the population mean differs from 25 at the 5% "
                   "significance level?")
+STATS_REFERENCE = "(reference: t = -2.18, df = 49, p = 0.034 -> yes, reject H0)"
 
 
 def chat(ai: GenAIStudio, prompt: str) -> str:
@@ -70,13 +75,17 @@ def main() -> None:
     # --- Few-shot: infer the pattern from three labeled examples ---
     print(f"Few-shot classification -> {chat(ai, FEW_SHOT)}")
 
-    # --- Chain-of-thought: a direct answer can be wrong where CoT is right ---
-    direct = chat(ai, STATS_QUESTION + " Answer yes or no.")
-    print(f"\nDirect answer -> {direct[:80]}")
+    # --- Chain-of-thought: same question, one-word answer vs. worked steps
+    #     (both are usually right here; the steps are what you can check) ---
+    direct = chat(ai, STATS_QUESTION + " Answer with one word, yes or no. Do not show any working.")
+    # The verdict is the last line of the reply, whether or not the model kept to one word.
+    print(f"\nDirect answer (one word asked for) -> {(direct.splitlines() or [''])[-1][:80]}")
     cot = chat(ai, STATS_QUESTION + "\n\nThink step by step: state the hypotheses, "
                "compute the test statistic, compare to the critical value, conclude. "
                "Show your work.")
-    print(f"\nChain-of-thought ->\n{cot[:420]}")
+    # Print the END of the reply, where the conclusion is.
+    print(f"\nChain-of-thought, last 400 characters ->\n...{cot[-400:]}")
+    print(STATS_REFERENCE)
 
     # --- Zero-shot CoT: just append the magic phrase ---
     zs = chat(ai, "A dataset has 1000 observations. You use 5-fold cross-validation "

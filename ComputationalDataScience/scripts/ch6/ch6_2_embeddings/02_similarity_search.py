@@ -3,79 +3,68 @@ STAT 418 · Chapter 6.2 — Embeddings & Feature Extraction
 Script 02: Similarity search — cosine similarity, a pairwise similarity matrix,
 and nearest-neighbor retrieval (the core idea behind RAG, §6.5).
 
-Demonstrates: manual cosine similarity with numpy, the GenAIStudio.cosine_similarity
-static method, the ai.similarity() shortcut (embed + compare in one call), a
-pairwise similarity matrix, and ranking a corpus against a query.
+Demonstrates: cosine similarity from its definition, the shortcut that a dot
+product is enough when vectors have length 1, ranking a word list against one
+word, a pairwise similarity matrix (E @ E.T), and ranking a corpus against a
+query.
+
+Embeddings are computed locally with BAAI/bge-small-en-v1.5 (see 01_generate.py);
+no API key is needed.
 
 Prereqs / run: see 01_generate.py.
 """
 from __future__ import annotations
 
-import os
-import sys
-
 import numpy as np
+from sentence_transformers import SentenceTransformer
 
-from genai_studio import GenAIStudio
-from genai_studio.agents import RateLimiter
-
-EMBED_MODEL = "llama3.2:latest"
-
-# GenAI Studio caps at ~20 requests/min and SILENTLY drops bursts (no 429s);
-# pace every gateway call through the SDK's RateLimiter.
-RPM = 20
-limiter = RateLimiter(RPM)
-
-
-def make_client() -> GenAIStudio:
-    if not os.environ.get("GENAI_STUDIO_API_KEY"):
-        sys.exit("GENAI_STUDIO_API_KEY is not set — see ch6_1_foundations/01_first_chat.py.")
-    ai = GenAIStudio()
-    ai.select_model(EMBED_MODEL)
-    return ai
+EMBED_MODEL = "BAAI/bge-small-en-v1.5"
 
 
 def cosine_sim(a, b) -> float:
     """Cosine of the angle between two vectors: dot(a, b) / (|a| |b|)."""
-    a, b = np.array(a), np.array(b)
     return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)))
 
 
-def pairwise_examples(ai: GenAIStudio) -> None:
+def pairwise_examples(embedder: SentenceTransformer) -> None:
     print("--- cosine similarity ---")
-    limiter.acquire()
-    e1 = ai.embed("The mean is sensitive to outliers.")
-    limiter.acquire()
-    e2 = ai.embed("The average is affected by extreme values.")
-    limiter.acquire()
-    e3 = ai.embed("The recipe calls for two cups of flour.")
-    print(f"mean vs. average: {cosine_sim(e1, e2):.4f}   (manual numpy)")
-    print(f"mean vs. recipe:  {cosine_sim(e1, e3):.4f}   (manual numpy)")
-    print(f"mean vs. average: {GenAIStudio.cosine_similarity(e1, e2):.4f}   (SDK static method)")
-    limiter.acquire()
-    sim = ai.similarity(
-        "The mean is sensitive to outliers.",
-        "The average is affected by extreme values.",
-    )
-    print(f"mean vs. average: {sim:.4f}   (ai.similarity shortcut)")
+    e1 = embedder.encode("The mean is sensitive to outliers.")
+    e2 = embedder.encode("The average is affected by extreme values.")
+    e3 = embedder.encode("The recipe calls for two cups of flour.")
+    print(f"mean vs. average: {cosine_sim(e1, e2):.4f}   (from the definition)")
+    print(f"mean vs. recipe:  {cosine_sim(e1, e3):.4f}   (from the definition)")
+    # These vectors have length 1, so the dot product alone gives the same number.
+    print(f"mean vs. average: {float(e1 @ e2):.4f}   (dot product only)")
 
 
-def similarity_matrix(ai: GenAIStudio) -> None:
+def word_ranking(embedder: SentenceTransformer) -> None:
+    """Rank a small vocabulary by similarity to one word. Read the ORDER, not the
+    values: unrelated words score about 0.5 with this model, not 0. The order is
+    a signal, not a guarantee - compare the two anchors below."""
+    words = {"cat": "animal", "dog": "animal", "fish": "animal",
+             "apple": "fruit", "banana": "fruit", "grape": "fruit",
+             "mean": "stat", "median": "stat", "variance": "stat"}
+    names = list(words)
+    E = embedder.encode(names)
+    for anchor in ("dog", "cat"):
+        print(f"\n--- rank words by cosine similarity to '{anchor}' ---")
+        sims = E @ E[names.index(anchor)]
+        for i in np.argsort(sims)[::-1]:
+            if names[i] != anchor:
+                print(f"  {sims[i]:.2f}  {names[i]:<9} ({words[names[i]]})")
+
+
+def similarity_matrix(embedder: SentenceTransformer) -> None:
     print("\n--- pairwise similarity matrix ---")
     texts = ["machine learning", "deep learning", "neural network",
              "linear regression", "banana split", "ice cream"]
-    limiter.acquire()
-    embeddings = ai.embed(texts)
-    n = len(texts)
-    sim = np.zeros((n, n))
-    for i in range(n):
-        for j in range(n):
-            sim[i, j] = GenAIStudio.cosine_similarity(embeddings[i], embeddings[j])
+    E = embedder.encode(texts)          # (6, 384), one unit-length row per text
+    sim = E @ E.T                       # all pairwise dot products = cosine similarities
     for label, row in zip(texts, np.round(sim, 2)):
         print(f"  {label:>18}  {row}")
 
 
-def nearest_neighbor(ai: GenAIStudio) -> None:
+def nearest_neighbor(embedder: SentenceTransformer) -> None:
     print("\n--- nearest-neighbor search ---")
     corpus = [
         "The bootstrap resamples data with replacement to estimate variability.",
@@ -85,24 +74,22 @@ def nearest_neighbor(ai: GenAIStudio) -> None:
         "Photosynthesis converts sunlight into chemical energy.",
         "The permutation test shuffles labels to build a null distribution.",
     ]
-    limiter.acquire()
-    corpus_embeddings = ai.embed(corpus)
+    corpus_embeddings = embedder.encode(corpus)
     query = "How do I estimate uncertainty in my statistic?"
-    limiter.acquire()
-    query_embedding = ai.embed(query)
-    sims = [GenAIStudio.cosine_similarity(query_embedding, ce) for ce in corpus_embeddings]
-    ranked = sorted(enumerate(sims), key=lambda x: x[1], reverse=True)
+    query_embedding = embedder.encode(query)
+    similarities = corpus_embeddings @ query_embedding      # one cosine per document
     print(f"Query: {query}")
-    print("Most similar:")
-    for idx, s in ranked[:3]:
-        print(f"  [{s:.4f}] {corpus[idx]}")
+    print("Ranked by similarity (the top 3 are what a retriever with k=3 would return):")
+    for rank, idx in enumerate(np.argsort(similarities)[::-1], start=1):
+        print(f"  {rank}. [{similarities[idx]:.4f}] {corpus[idx]}")
 
 
 def main() -> None:
-    ai = make_client()
-    pairwise_examples(ai)
-    similarity_matrix(ai)
-    nearest_neighbor(ai)
+    embedder = SentenceTransformer(EMBED_MODEL)
+    pairwise_examples(embedder)
+    word_ranking(embedder)
+    similarity_matrix(embedder)
+    nearest_neighbor(embedder)
 
 
 if __name__ == "__main__":

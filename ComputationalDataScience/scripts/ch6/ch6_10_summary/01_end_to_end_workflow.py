@@ -6,11 +6,13 @@ A minimal but complete pipeline:
   preprocess (6.3) -> embed (6.2) -> annotate with self-consistency (6.4 + 6.6)
   -> evaluate with Cohen's kappa (6.8) -> disclose (6.9).
 
-Uses llama3.2:latest throughout: the embed step needs an embedding-capable model,
-and gemma3 has no embedding endpoint. Calls are paced by the SDK's RateLimiter to stay
-under the ~20 requests/minute limit (25 annotation calls, so allow ~90 seconds).
+The embed step runs on your own machine with the local embedding model from
+Section 6.2 (BAAI/bge-small-en-v1.5); annotation uses gemma3:12b on GenAI Studio.
+Gateway calls are paced by the SDK's RateLimiter to stay under the 20
+requests/minute limit (25 annotation calls, so allow ~90 seconds).
 
-Prereqs / run: see ../ch6_1_foundations/01_first_chat.py. (scikit-learn.)
+Prereqs / run: see ../ch6_1_foundations/01_first_chat.py. (scikit-learn,
+sentence-transformers.)
 """
 from __future__ import annotations
 
@@ -24,10 +26,12 @@ from sklearn.metrics import cohen_kappa_score
 from genai_studio import GenAIStudio
 from genai_studio.agents import RateLimiter
 
-MODEL = "llama3.2:latest"
+MODEL = "gemma3:12b"                      # GenAI Studio chat model (annotation)
+EMBED_MODEL = "BAAI/bge-small-en-v1.5"    # local embedding model
 
-# GenAI Studio caps at ~20 requests/min and SILENTLY drops bursts (no 429s);
-# pace every gateway call through the SDK's RateLimiter.
+# GenAI Studio allows 20 requests per minute and may return a null reply instead
+# of an HTTP error when that is exceeded; pace every gateway call through the
+# SDK's RateLimiter. Embedding is local and is not rate-limited.
 RPM = 20
 limiter = RateLimiter(RPM)
 
@@ -56,10 +60,10 @@ def main() -> None:
                "Best purchase ever!", "Waste of money."]
     cleaned = [clean(r) for r in reviews]
 
-    # 1-2. Preprocess + embed (Sections 6.3, 6.2)
-    limiter.acquire()
-    embeddings = ai.embed(cleaned)
-    print(f"1-2. Preprocess + embed: {len(embeddings)} reviews ({len(embeddings[0])} dims)")
+    # 1-2. Preprocess + embed (Sections 6.3, 6.2) - on your own machine
+    from sentence_transformers import SentenceTransformer
+    embeddings = SentenceTransformer(EMBED_MODEL).encode(cleaned)
+    print(f"1-2. Preprocess + embed: {len(embeddings)} reviews ({embeddings.shape[1]} dims)")
 
     # 3. Annotate with 5-run self-consistency (Sections 6.4 + 6.6)
     print("\n3. Annotate with self-consistency (5 runs each):")

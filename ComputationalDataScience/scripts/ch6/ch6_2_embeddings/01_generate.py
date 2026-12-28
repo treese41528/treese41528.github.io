@@ -1,57 +1,47 @@
 """
 STAT 418 · Chapter 6.2 — Embeddings & Feature Extraction
-Script 01: Generating embeddings (single, batch, with metadata).
+Script 01: Generating embeddings on your own machine (single, batch, what the model reads).
 
 Backs the §6.2 "Generating embeddings" slide. Demonstrates:
-  - ai.embed(text)            -> one dense vector (a list of floats),
-  - ai.embed([t1, t2, ...])   -> a list of vectors in a single request,
-  - ai.embed_complete(texts)  -> an EmbeddingResponse with model / dimension / tokens.
+  - embedder.encode(text)            -> one dense vector (a NumPy array),
+  - embedder.encode([t1, t2, ...])   -> one row per text, processed in batches,
+  - the two properties that matter in practice: the model reads at most 512
+    tokens per text (anything longer is dropped without warning), and its
+    vectors have length 1.
+
+Embeddings are computed locally with a small open-weight model
+(BAAI/bge-small-en-v1.5: 384 dimensions, 33 million parameters). GenAI Studio's
+API has no embeddings endpoint, so nothing here needs an API key; after the
+one-time download of the model weights (about 130 MB) nothing needs a network
+connection either.
 
 Unlike chat, embeddings are deterministic for a given text + model. The dimension
-is a property of the model: llama3.2:latest yields 3072-d vectors here. Always
-check len(embedding) when you switch models.
+is a property of the model, so check embedding.shape when you switch models.
 
-Prereqs: pip install -r ../requirements.txt ; export GENAI_STUDIO_API_KEY=sk-...
+Prereqs: pip install -r ../requirements.txt
 Run:     python 01_generate.py
 """
 from __future__ import annotations
 
-import os
-import sys
+import numpy as np
+from sentence_transformers import SentenceTransformer
 
-from genai_studio import GenAIStudio
-from genai_studio.agents import RateLimiter
-
-EMBED_MODEL = "llama3.2:latest"
-
-# GenAI Studio caps at ~20 requests/min and SILENTLY drops bursts (no 429s);
-# pace every gateway call through the SDK's RateLimiter.
-RPM = 20
-limiter = RateLimiter(RPM)
+EMBED_MODEL = "BAAI/bge-small-en-v1.5"
 
 
-def make_client() -> GenAIStudio:
-    if not os.environ.get("GENAI_STUDIO_API_KEY"):
-        sys.exit("GENAI_STUDIO_API_KEY is not set — see ch6_1_foundations/01_first_chat.py.")
-    ai = GenAIStudio()
-    ai.select_model(EMBED_MODEL)
-    return ai
-
-
-def single(ai: GenAIStudio) -> None:
+def single(embedder: SentenceTransformer) -> None:
     print("--- single embedding ---")
-    limiter.acquire()
-    embedding = ai.embed(
+    embedding = embedder.encode(
         "Statistical significance measures the probability of observing data "
         "this extreme under the null hypothesis."
     )
     print(f"Type: {type(embedding).__name__}")
-    print(f"Dimensions: {len(embedding)}")
-    print(f"First 5 values: {embedding[:5]}")
+    print(f"Shape: {embedding.shape}")
+    print(f"First 5 values: {embedding[:5].round(4)}")
 
 
-def batch(ai: GenAIStudio) -> list[str]:
-    print("\n--- batch embedding (one request) ---")
+def batch(embedder: SentenceTransformer) -> np.ndarray:
+    print("\n--- batch embedding (one call, one row per text) ---")
     texts = [
         "The mean is sensitive to outliers.",
         "The median is robust to extreme values.",
@@ -59,29 +49,32 @@ def batch(ai: GenAIStudio) -> list[str]:
         "Neural networks learn hierarchical representations.",
         "The recipe calls for two cups of flour.",
     ]
-    limiter.acquire()
-    embeddings = ai.embed(texts)
+    embeddings = embedder.encode(texts)
     print(f"Number of embeddings: {len(embeddings)}")
-    print(f"Each has {len(embeddings[0])} dimensions")
-    return texts
+    print(f"Each has {embeddings.shape[1]} dimensions")
+    return embeddings
 
 
-def with_metadata(ai: GenAIStudio, texts: list[str]) -> None:
-    print("\n--- embed_complete (metadata) ---")
-    limiter.acquire()
-    response = ai.embed_complete(texts)
-    print(f"Model: {response.model}")
-    print(f"Dimension: {response.dimension}")
-    print(f"Tokens processed: {response.prompt_tokens}")
-    print(f"Number of embeddings: {len(response)}")
-    print(f"First embedding length: {len(response[0])}")
+def what_the_model_reads(embedder: SentenceTransformer, embeddings: np.ndarray) -> None:
+    print("\n--- what the model reads ---")
+    print(f"Reads at most {embedder.max_seq_length} tokens per text")
+    print(f"Length (norm) of each vector: {np.linalg.norm(embeddings, axis=1).round(3)}")
+
+    # Text past the limit is dropped without warning, so the embedding of a long
+    # document reflects only its beginning. This is why long documents are
+    # chunked before they are embedded (Section 6.3).
+    sentence = "The bootstrap resamples the data with replacement. "
+    long_doc = sentence * 400           # far past the limit
+    first_part = sentence * 80          # already past the limit
+    same = np.allclose(embedder.encode(long_doc), embedder.encode(first_part), atol=1e-4)
+    print(f"Long document and its first part get the same embedding: {same}")
 
 
 def main() -> None:
-    ai = make_client()
-    single(ai)
-    texts = batch(ai)
-    with_metadata(ai, texts)
+    embedder = SentenceTransformer(EMBED_MODEL)
+    single(embedder)
+    embeddings = batch(embedder)
+    what_the_model_reads(embedder, embeddings)
 
 
 if __name__ == "__main__":

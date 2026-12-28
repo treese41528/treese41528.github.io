@@ -7,10 +7,12 @@ chunks?) and generation (is the answer grounded in them?). We measure
 Precision@k / Recall@k / F1 over labeled queries, then use a judge model to
 verify a generated answer is faithful to its retrieved context.
 
-Uses llama3.2:latest (retrieval needs an embedding-capable model; gemma3 has no
-embedding endpoint).
+Retrieval runs on your own machine with the local embedding model from Section
+6.2, so the retrieval metrics need no gateway request. The generated answer and
+the judge's verdict each make one request to GenAI Studio (gemma3:12b).
 
-Prereqs / run: see ../ch6_1_foundations/01_first_chat.py. (numpy; rag_core.py sibling file.)
+Prereqs / run: see ../ch6_1_foundations/01_first_chat.py. (numpy,
+sentence-transformers; rag_core.py sibling file.)
 """
 from __future__ import annotations
 
@@ -20,9 +22,7 @@ import sys
 import numpy as np
 
 from genai_studio import GenAIStudio
-from rag_core import DOCUMENTS, SimpleRAG, limiter
-
-MODEL = "llama3.2:latest"
+from rag_core import CHAT_MODEL, DOCUMENTS, SimpleRAG, limiter, load_embedder
 
 
 def evaluate_retrieval(queries, expected_sources, rag_system, top_k=3) -> dict:
@@ -31,8 +31,9 @@ def evaluate_retrieval(queries, expected_sources, rag_system, top_k=3) -> dict:
     for query, expected in zip(queries, expected_sources):
         sources = [r["source"] for r in rag_system.retrieve_chunks(query, top_k=top_k)]
         hits = sum(1 for s in sources if s in expected)
-        precisions.append(hits / len(sources))
-        recalls.append(hits / len(expected) if expected else 0)
+        precisions.append(hits / len(sources))                   # share of retrieved chunks that are relevant
+        found = len(set(sources) & set(expected))
+        recalls.append(found / len(expected) if expected else 0)  # share of relevant sources that were found
     mp, mr = float(np.mean(precisions)), float(np.mean(recalls))
     return {"mean_precision": mp, "mean_recall": mr,
             "mean_f1": 2 * mp * mr / (mp + mr + 1e-10)}
@@ -59,7 +60,7 @@ Respond with ONLY one of:
 Verdict:"""
     try:
         limiter.acquire()
-        raw = ai.chat(prompt).strip().upper()
+        raw = ai.chat(prompt, model=CHAT_MODEL).strip().upper()
     except Exception as exc:
         return f"[judge call dropped: {exc}]"
     # Some judge models add a justification; pull out the verdict keyword.
@@ -74,18 +75,19 @@ def make_client():
     if not os.environ.get("GENAI_STUDIO_API_KEY"):
         sys.exit("GENAI_STUDIO_API_KEY is not set - see ../ch6_1_foundations/01_first_chat.py.")
     ai = GenAIStudio()
-    ai.select_model(MODEL)
+    ai.select_model(CHAT_MODEL)
     return ai
 
 
 def main():
     ai = make_client()
-    rag = SimpleRAG(ai)
+    rag = SimpleRAG(ai, load_embedder())
     for name, content in DOCUMENTS.items():
-        # Smaller chunks -> more chunks than top_k, so Precision@k is meaningful
-        # (with one chunk per doc, top-3 trivially returns every source).
-        rag.add_document(content, source=name, chunk_size=40)
+        # 50-word chunks give two chunks per document (six in all), so top-3 must
+        # choose - with one chunk per document, top-3 would trivially return every source.
+        rag.add_document(content, source=name, chunk_size=50, overlap=10)
     rag.build_index()
+    print(f"Indexed {len(rag.chunks)} chunks from {len(DOCUMENTS)} documents")
 
     # --- Retrieval metrics: each query should hit one known source ---
     queries = ["How does bootstrap resampling work?",
@@ -97,8 +99,8 @@ def main():
     print(f"Recall@3:    {m['mean_recall']:.3f}")
     print(f"F1@3:        {m['mean_f1']:.3f}")
     print("  (Recall@k: was the right source retrieved?  Precision@k: how focused was")
-    print("   retrieval?  Related topics embed near each other (6.2) - lifting recall")
-    print("   while depressing precision.)")
+    print("   retrieval?  Each document has only two chunks here, so a top-3 list always")
+    print("   contains at least one chunk from another document: 2/3 is the ceiling.)")
 
     # --- Faithfulness of a generated answer ---
     try:

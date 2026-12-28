@@ -5,8 +5,10 @@ Script 03: A complete, configurable preprocessing pipeline.
 Combines cleaning + chunking into one testable class, then validates it on sample
 documents. Unlike classical NLP, we deliberately do NOT lowercase, stem, or remove
 stop words — LLMs benefit from natural, well-formed text; we strip only *noise*
-(HTML, URLs, control characters, duplicate whitespace). A subclass adds domain
-rules for academic abstracts (LaTeX, citations) — Exercise 6.3.4.
+(HTML, URLs, control characters, repeated spaces). Cleaning keeps line breaks and
+blank lines, because the "semantic" strategy splits on them: cleaning must not
+destroy the boundaries the chunker relies on. A subclass adds domain rules for
+academic abstracts (LaTeX, citations) — Exercise 6.3.4.
 
 Pure Python — no API key required.
 
@@ -18,11 +20,14 @@ import re
 
 
 def clean_text(text: str) -> str:
-    """Standard cleaning for LLM input: strip noise, preserve natural language."""
+    """Standard cleaning for LLM input: strip noise, keep natural language and line structure."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")          # one kind of line ending
     text = re.sub(r"<[^>]+>", "", text)                            # HTML tags
     text = re.sub(r"https?://\S+", "[URL]", text)                  # URLs
-    text = re.sub(r"\s+", " ", text)                               # collapse whitespace
-    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)   # control chars
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)   # control chars (keeps \n, \t)
+    text = re.sub(r"[ \t]+", " ", text)                            # collapse spaces and tabs only
+    text = re.sub(r" *\n *", "\n", text)                           # trim the ends of lines
+    text = re.sub(r"\n{3,}", "\n\n", text)                         # keep paragraph breaks
     return text.strip()
 
 
@@ -67,7 +72,13 @@ class TextPreprocessor:
         chunks, current, size = [], [], 0
         for para in paragraphs:
             para_size = len(para.split())
-            if size + para_size > self.chunk_size and current:
+            if para_size > self.chunk_size:
+                # Too long to keep whole: close the open chunk, then split it by words.
+                if current:
+                    chunks.append("\n\n".join(current))
+                    current, size = [], 0
+                chunks.extend(self._chunk_fixed(para))
+            elif size + para_size > self.chunk_size and current:
                 chunks.append("\n\n".join(current))
                 current, size = [para], para_size
             else:
@@ -78,9 +89,9 @@ class TextPreprocessor:
         return chunks
 
     def process(self, text: str) -> list:
-        """Full pipeline: clean, then chunk only if the text exceeds chunk_size."""
+        """Full pipeline: clean, then chunk only if the text exceeds chunk_size (in words)."""
         cleaned = self.clean(text)
-        if int(len(cleaned.split()) * 1.3) <= self.chunk_size:
+        if len(cleaned.split()) <= self.chunk_size:
             return [cleaned]
         return self.chunk(cleaned)
 
@@ -123,7 +134,9 @@ def main() -> None:
            "Extra    spaces   and\ttabs\there.")
     print("Cleaning (noise removed, case/grammar/punctuation preserved):")
     print(f"  raw   ({len(raw)} chars): {raw[:60]!r}...")
-    print(f"  clean ({len(clean_text(raw))} chars): {clean_text(raw)}")
+    print(f"  clean ({len(clean_text(raw))} chars), still three lines:")
+    for line in clean_text(raw).split("\n"):
+        print(f"    {line}")
 
     # --- Full pipeline on a long document ---
     pre = TextPreprocessor(chunk_size=100, overlap=15, strategy="overlap")
@@ -131,6 +144,14 @@ def main() -> None:
     report = pre.validate(pre.process(long_doc))
     print(f"\nPipeline (overlap, 100w): {len(long_doc.split())} words "
           f"-> {report['n_chunks']} chunks, all within limit: {report['all_within_limit']}")
+
+    # --- The default strategy is "semantic": paragraph breaks must survive cleaning ---
+    semantic = TextPreprocessor(chunk_size=100)
+    paragraphs = [f"Paragraph {i} covers topic {i % 3}. " * 8 for i in range(10)]
+    paragraphs.append("One paragraph far over the limit. " * 40)          # 240 words
+    sem_report = semantic.validate(semantic.process("\n\n".join(paragraphs)))
+    print(f"Pipeline (semantic, 100w): {len(paragraphs)} paragraphs -> {sem_report['n_chunks']} chunks, "
+          f"sizes {sem_report['sizes']}, all within limit: {sem_report['all_within_limit']}")
 
     # --- Validate across documents of varied length ---
     print("\nBatch validation:")
