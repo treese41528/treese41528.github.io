@@ -54,8 +54,20 @@
             padding: 20px;
             margin-bottom: 30px;
             text-align: center;
-            cursor: pointer;
+            /* the pointer cursor now sits on the summary, the part that can be opened */
         }
+
+        .info-panel summary { cursor: pointer; list-style: none; }
+        .info-panel summary::-webkit-details-marker { display: none; }
+        .info-panel summary:focus-visible { outline: 3px solid #ffffff; outline-offset: 4px; border-radius: 6px; }
+        .info-panel .info-expand { display: block; }
+        .info-panel[open] .when-closed, .info-panel:not([open]) .when-open { display: none; }
+        .info-panel[open] summary { margin-bottom: 12px; }
+        .info-panel summary { font-size: 1.1em; line-height: 1.6; }
+        .info-panel .info-expand { color: #9be7ff; font-size: 0.85em; margin-top: 6px; }
+        .info-panel ul { list-style: none; padding: 0; margin: 0; }
+        .info-panel li { font-size: 1.1em; line-height: 1.6; opacity: 0.9; }
+        .info-panel li::before { content: "\2022\00a0"; }
 
         .info-panel p {
             font-size: 1.1em;
@@ -371,9 +383,18 @@
       <main>
         <h1>Bayesian Earth Surface Estimator</h1>
         
-        <div class="info-panel">
-            <p>Explore how Bayesian inference can estimate the proportion of Earth's surface covered by land vs water. Each random point updates our belief using the Beta distribution as a conjugate prior.</p>
-        </div>
+        <details class="info-panel">
+            <summary>Explore how Bayesian inference can estimate the proportion of Earth's surface covered by land vs water. Each random point updates our belief using the Beta distribution as a conjugate prior.
+                <span class="info-expand when-closed">&#9662; show how it works</span><span class="info-expand when-open">&#9652; hide</span></summary>
+            <p><strong>How it works:</strong></p>
+            <ul>
+                <li>We start with a uniform prior Beta(1,1) over the range [0, 1]</li>
+                <li>Each sampled point is classified as land or water</li>
+                <li>The posterior is updated: Beta(α + water points, β + land points)</li>
+                <li>The true proportion is approximately 71% water, 29% land</li>
+                <li>Watch how our estimate converges to the true value!</li>
+            </ul>
+        </details>
 
         <div class="charts-grid">
             <div class="chart-container">
@@ -476,8 +497,6 @@
         // Three.js variables
         let scene, camera, renderer, globe, pointsGroup;
         let isRotating = true;
-        let mouseX = 0, mouseY = 0;
-        let targetRotationX = 0, targetRotationY = 0;
         let landTexture;
 
         // Canvas contexts
@@ -589,22 +608,14 @@
             controls.addEventListener('end',   () => { isRotating = true;  });
 
 
-            // Points group for samples
+            // Points group for samples. It is a CHILD of the globe, so the dots share the globe's
+            // rotation from the first frame. (As a sibling in the scene it missed the globe's
+            // initial -90 degree turn and every dot was drawn a quarter turn from where it was
+            // classified, until the first mouse press copied the rotation across.)
             pointsGroup = new THREE.Group();
-            scene.add(pointsGroup);
+            globe.add(pointsGroup);
 
-            // Mouse interaction
-            container.addEventListener('mousedown', () => { isRotating = false; });
-            container.addEventListener('mouseup', () => { isRotating = true; });
-            container.addEventListener('mousemove', (e) => {
-                if (!isRotating) {
-                    const rect = container.getBoundingClientRect();
-                    mouseX = (e.clientX - rect.left) / rect.width - 0.5;
-                    mouseY = (e.clientY - rect.top) / rect.height - 0.5;
-                    targetRotationY = mouseX * Math.PI * 2;
-                    targetRotationX = mouseY * Math.PI;
-                }
-            });
+            // Dragging and zooming are handled by OrbitControls above.
 
             animate();
         }
@@ -613,17 +624,7 @@
             if (controls) controls.update();
             requestAnimationFrame(animate);
 
-            if (isRotating) {
-                globe.rotation.y += 0.002;
-                if (pointsGroup) pointsGroup.rotation.y += 0.002;
-            } else {
-                globe.rotation.y += (targetRotationY - globe.rotation.y) * 0.1;
-                globe.rotation.x += (targetRotationX - globe.rotation.x) * 0.1;
-                if (pointsGroup) {
-                    pointsGroup.rotation.y = globe.rotation.y;
-                    pointsGroup.rotation.x = globe.rotation.x;
-                }
-            }
+            if (isRotating) globe.rotation.y += 0.002;   // the dots are children of the globe and turn with it
 
             renderer.render(scene, camera);
         }
@@ -999,31 +1000,14 @@
             sliderValue.style.left = `calc(${percent * 100}% - ${sliderValue.offsetWidth / 2}px)`;
         });
 
-        // Add expandable info panel
-        const infoPanel = document.querySelector('.info-panel');
-        infoPanel.addEventListener('click', function() {
-            const expanded = this.getAttribute('data-expanded') === 'true';
-            
-            if (!expanded) {
-                this.innerHTML = `
-                    <p>Explore how Bayesian inference can estimate the proportion of Earth's surface covered by land vs water. Each random point updates our belief using the Beta distribution as a conjugate prior.</p>
-                    <br>
-                    <p><strong>How it works:</strong></p>
-                    <p>• We start with a uniform prior Beta(1,1) over the range [0, 1]</p>
-                    <p>• Each sampled point is classified as land or water</p>
-                    <p>• The posterior is updated: Beta(α + water points, β + land points)</p>
-                    <p>• The true proportion is approximately 71% water, 29% land</p>
-                    <p>• Watch how our estimate converges to the true value!</p>
-                `;
-                this.setAttribute('data-expanded', 'true');
-            } else {
-                this.innerHTML = `<p>Explore how Bayesian inference can estimate the proportion of Earth's surface covered by land vs water. Each random point updates our belief using the Beta distribution as a conjugate prior.</p>`;
-                this.setAttribute('data-expanded', 'false');
-            }
-        });
+        // The info panel is a native <details> element: it opens with a click, Enter or Space,
+        // and reports its expanded state to assistive technology without any script.
 
         // Keyboard shortcuts
         document.addEventListener('keydown', function(e) {
+            // Page-wide shortcuts must not take keys aimed at a control: a focused button, slider,
+            // link or disclosure summary handles its own Enter, Space and arrow keys.
+            if (e.ctrlKey || e.metaKey || e.altKey || (e.target.closest && e.target.closest('button, input, select, textarea, summary, a'))) return;
             if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
                 document.getElementById('updateBtn').click();

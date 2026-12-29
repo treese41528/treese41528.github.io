@@ -868,7 +868,7 @@ When :math:`R = 0` (no overfitting), :math:`w = 0.632` and we recover the standa
 
 .. note::
 
-   There are multiple reasonable definitions for :math:`\hat{\gamma}` (no-information error) and OOB aggregation. We use :math:`\hat{\gamma} = \sum_k \hat{p}_k(1 - \hat{q}_k)` where :math:`\hat{p}_k` is the class proportion and :math:`\hat{q}_k` is the predicted-class proportion. Some sources use :math:`1 - \sum_k \hat{p}_k^2` instead. For OOB aggregation, we use majority vote per observation; averaging 0-1 losses across bootstrap replicates is also common. These choices have minor practical impact.
+   There are multiple reasonable definitions for :math:`\hat{\gamma}` (no-information error) and OOB aggregation. We use :math:`\hat{\gamma} = \sum_k \hat{p}_k(1 - \hat{q}_k)` where :math:`\hat{p}_k` is the class proportion and :math:`\hat{q}_k` is the predicted-class proportion. Some sources use :math:`1 - \sum_k \hat{p}_k^2` instead. For OOB aggregation we average the 0-1 losses over the bootstrap replicates that exclude each observation, which is the definition of :math:`\widehat{\text{Err}}^{(1)}` above. Do not substitute a majority vote over those replicates: a majority vote is the prediction of a bagged ensemble, and for unstable learners its error is far below the error of a single fit (in Exercise 4.8.4, 0.17 against 0.28 for a decision tree whose true error is 0.25).
 
 .. code-block:: python
 
@@ -879,8 +879,9 @@ When :math:`R = 0` (no overfitting), :math:`w = 0.632` and we recover the standa
        """
        .632+ bootstrap prediction error estimator for classification.
 
-       This implementation uses 0-1 loss and majority-vote OOB aggregation.
-       For regression, modify the loss function and aggregation accordingly.
+       This implementation uses 0-1 loss, averaged for each observation over
+       the bootstrap replicates that exclude it (the definition of Err^(1)).
+       For regression, modify the loss function accordingly.
 
        Parameters
        ----------
@@ -910,8 +911,10 @@ When :math:`R = 0` (no overfitting), :math:`w = 0.632` and we recover the standa
        y_pred_train = model_full.predict(X)
        apparent_error = np.mean(y_pred_train != y)
 
-       # Out-of-bag predictions
-       oob_predictions = [[] for _ in range(n)]
+       # Out-of-bag losses: for each observation, the 0-1 loss of every
+       # bootstrap fit that did not include it
+       oob_loss_sum = np.zeros(n)
+       oob_count = np.zeros(n)
 
        for b in range(B):
            # Bootstrap sample (with replacement)
@@ -928,19 +931,14 @@ When :math:`R = 0` (no overfitting), :math:`w = 0.632` and we recover the standa
            model_b.fit(X_boot, y_boot)
            y_pred_oob = model_b.predict(X_oob)
 
-           for i, idx in enumerate(oob_idx):
-               oob_predictions[idx].append(y_pred_oob[i])
+           oob_loss_sum[oob_idx] += (y_pred_oob != y[oob_idx])
+           oob_count[oob_idx] += 1
 
-       # Leave-one-out bootstrap error (majority vote for each observation)
-       oob_errors = []
-       for i in range(n):
-           if len(oob_predictions[i]) > 0:
-               # Majority vote
-               pred_i = max(set(oob_predictions[i]),
-                            key=oob_predictions[i].count)
-               oob_errors.append(pred_i != y[i])
-
-       err_1 = np.mean(oob_errors)
+       # Leave-one-out bootstrap error: average each observation's losses over
+       # the fits that excluded it, then average over observations.
+       # (A majority vote over those fits would score a bagged ensemble instead.)
+       has_oob = oob_count > 0
+       err_1 = np.mean(oob_loss_sum[has_oob] / oob_count[has_oob])
 
        # No-information error rate
        p_hat = np.array([np.mean(y == c) for c in classes])
@@ -1003,7 +1001,7 @@ Asymptotic Equivalence Results
 **Important loss/criterion correspondences:**
 
 - **Log-likelihood CV** ↔ **AIC** (general likelihood framework)
-- **Squared-error CV in linear regression** ↔ **Mallows' :math:`C_p`** (and AIC under Gaussian assumptions)
+- **Squared-error CV in linear regression** ↔ **Mallows'** :math:`C_p` (and AIC under Gaussian assumptions)
 - **GCV for linear smoothers** ↔ **asymptotic AIC approximation**
 
 These equivalences are asymptotic and loss-specific—"LOOCV equals AIC" is not a universal identity.
@@ -1067,7 +1065,7 @@ Under simplifying assumptions (exchangeability, equal fold sizes, stationary err
 
    \text{Var}[\text{CV}_{(K)}] = \frac{1}{n}\sigma^2 + \frac{m-1}{n}\omega + \frac{n-m}{n}\gamma
 
-where :math:`m = n/K` is the fold size. The critical insight: **:math:`\gamma` cannot be estimated from a single CV run** because each observation appears in exactly one test fold. We observe only a single realization of the projection onto the eigenspace involving :math:`\gamma`, making unbiased estimation impossible.
+where :math:`m = n/K` is the fold size. The critical insight: :math:`\gamma` **cannot be estimated from a single CV run** because each observation appears in exactly one test fold. We observe only a single realization of the projection onto the eigenspace involving :math:`\gamma`, making unbiased estimation impossible.
 
 Practical Implications
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -1517,7 +1515,7 @@ These exercises develop your understanding of cross-validation from basic implem
 
    b. For each :math:`K`, compute the standard deviation across fold errors. This measures **within-run variability**. Plot against :math:`K`.
 
-   c. Repeat the entire :math:`K`-fold procedure 100 times with different random shuffles. For each :math:`K`, compute the standard deviation of the 100 mean CV estimates. This estimates the **variance of the CV estimator itself**. How does it vary with :math:`K`?
+   c. Repeat the entire :math:`K`-fold procedure 100 times with different random shuffles. For each :math:`K`, compute the standard deviation of the 100 mean CV estimates. This measures the variability due to the **random fold assignment alone** (the data are held fixed). How does it vary with :math:`K`?
 
    d. Based on your results, which :math:`K` would you recommend? Does your answer depend on whether you prioritize bias or variance?
 
@@ -1756,54 +1754,59 @@ These exercises develop your understanding of cross-validation from basic implem
              """Compute .632 and .632+ bootstrap error estimates."""
              if rng is None:
                  rng = np.random.default_rng()
-             
+
              n = len(y)
              classes = np.unique(y)
-             
+
              # Apparent error
              model.fit(X, y)
              y_pred_train = model.predict(X)
              apparent_error = np.mean(y_pred_train != y)
-             
-             # OOB predictions
-             oob_predictions = [[] for _ in range(n)]
-             
+
+             # For each observation: the 0-1 losses of the trees that did not see it,
+             # and (for comparison only) the votes those trees cast
+             oob_loss_sum = np.zeros(n)
+             oob_count = np.zeros(n)
+             oob_votes = np.zeros((n, len(classes)))
+
              for b in range(B):
                  boot_idx = rng.integers(0, n, size=n)
-                 oob_idx = np.setdiff1d(np.arange(n), np.unique(boot_idx))
-                 
+                 oob_idx = np.setdiff1d(np.arange(n), boot_idx)
+
                  if len(oob_idx) == 0:
                      continue
-                 
+
                  model_b = DecisionTreeClassifier(random_state=b)
                  model_b.fit(X[boot_idx], y[boot_idx])
-                 
-                 for idx in oob_idx:
-                     oob_predictions[idx].append(model_b.predict(X[idx:idx+1])[0])
-             
-             # OOB error (majority vote)
-             oob_errors = []
-             for i in range(n):
-                 if oob_predictions[i]:
-                     pred = max(set(oob_predictions[i]), key=oob_predictions[i].count)
-                     oob_errors.append(pred != y[i])
-             
-             err_oob = np.mean(oob_errors)
-             
+                 pred = model_b.predict(X[oob_idx])
+
+                 oob_loss_sum[oob_idx] += (pred != y[oob_idx])
+                 oob_count[oob_idx] += 1
+                 oob_votes[oob_idx, np.searchsorted(classes, pred)] += 1
+
+             # Leave-one-out bootstrap error Err^(1): average each observation's losses
+             # over the trees that excluded it, then average over observations
+             has_oob = oob_count > 0
+             err_oob = np.mean(oob_loss_sum[has_oob] / oob_count[has_oob])
+
+             # NOT Err^(1): the error of the majority vote of those trees. This is the
+             # out-of-bag error of a bagged ensemble of about 0.368*B trees.
+             err_vote = np.mean(classes[np.argmax(oob_votes[has_oob], axis=1)] != y[has_oob])
+
              # No-information rate
              p_hat = np.array([np.mean(y == c) for c in classes])
              q_hat = np.array([np.mean(y_pred_train == c) for c in classes])
              gamma = np.sum(p_hat * (1 - q_hat))
-             
+
              # .632 and .632+
              err_632 = 0.368 * apparent_error + 0.632 * err_oob
-             
+
              R = (err_oob - apparent_error) / (gamma - apparent_error) if gamma > apparent_error else 0
              R = np.clip(R, 0, 1)
              w = 0.632 / (1 - 0.368 * R)
              err_632plus = (1 - w) * apparent_error + w * err_oob
-             
-             return {'apparent': apparent_error, 'oob': err_oob, 
+
+             return {'apparent': apparent_error, 'oob': err_oob, 'oob_vote': err_vote,
                      '632': err_632, '632+': err_632plus, 'R': R}
 
          # Simulation study
@@ -1811,44 +1814,47 @@ These exercises develop your understanding of cross-validation from basic implem
          n_sims = 100
          n_train, n_test = 200, 2000
 
-         results = {method: [] for method in ['10-fold', 'LOOCV', '.632', '.632+', 'R', 'true']}
+         results = {method: [] for method in ['10-fold', 'LOOCV', 'OOB', '.632', '.632+',
+                                              'R', 'true', 'vote']}
 
          for sim in range(n_sims):
              X, y = make_classification(n_samples=n_train+n_test, n_features=20,
                                         n_informative=10, random_state=sim)
              X_train, y_train = X[:n_train], y[:n_train]
              X_test, y_test = X[n_train:], y[n_train:]
-             
+
              # True error
              tree = DecisionTreeClassifier(random_state=sim)
              tree.fit(X_train, y_train)
              true_error = 1 - tree.score(X_test, y_test)
              results['true'].append(true_error)
-             
+
              # 10-fold CV
              cv_scores = cross_val_score(DecisionTreeClassifier(random_state=sim),
                                          X_train, y_train, cv=10)
              results['10-fold'].append(1 - np.mean(cv_scores))
-             
+
              # LOOCV (use LeaveOneOut: an integer cv would request stratified
              # folds, and n_splits cannot exceed the size of the smaller class)
              loo_scores = cross_val_score(DecisionTreeClassifier(random_state=sim),
                                           X_train, y_train, cv=LeaveOneOut())
              results['LOOCV'].append(1 - np.mean(loo_scores))
-             
+
              # Bootstrap
-             boot = bootstrap_632plus(X_train, y_train, 
+             boot = bootstrap_632plus(X_train, y_train,
                                       DecisionTreeClassifier(random_state=sim),
                                       B=500, rng=rng)
+             results['OOB'].append(boot['oob'])
              results['.632'].append(boot['632'])
              results['.632+'].append(boot['632+'])
              results['R'].append(boot['R'])
+             results['vote'].append(boot['oob_vote'])
 
          # Summary
          print("Comparison to true test error:")
          print(f"{'Method':<10} {'Bias':>8} {'SD':>8} {'RMSE':>8}")
          print("-" * 36)
-         for method in ['10-fold', 'LOOCV', '.632', '.632+']:
+         for method in ['10-fold', 'LOOCV', 'OOB', '.632', '.632+']:
              errors = np.array(results[method])
              true_errors = np.array(results['true'])
              bias = np.mean(errors - true_errors)
@@ -1856,18 +1862,40 @@ These exercises develop your understanding of cross-validation from basic implem
              rmse = np.sqrt(np.mean((errors - true_errors)**2))
              print(f"{method:<10} {bias:>8.4f} {sd:>8.4f} {rmse:>8.4f}")
 
+         print(f"\nMean true error of one tree:      {np.mean(results['true']):.3f}")
+         print(f"Mean OOB error, losses averaged:  {np.mean(results['OOB']):.3f}")
+         print(f"Mean OOB error, majority vote:    {np.mean(results['vote']):.3f}")
          print(f"\nRelative overfitting rate R: mean={np.mean(results['R']):.3f}, "
                f"sd={np.std(results['R']):.3f}")
 
+      .. code-block:: text
+
+         Comparison to true test error:
+         Method         Bias       SD     RMSE
+         ------------------------------------
+         10-fold      0.0076   0.0345   0.0353
+         LOOCV        0.0009   0.0452   0.0452
+         OOB          0.0294   0.0264   0.0395
+         .632        -0.0736   0.0257   0.0779
+         .632+       -0.0257   0.0267   0.0371
+
+         Mean true error of one tree:      0.250
+         Mean OOB error, losses averaged:  0.280
+         Mean OOB error, majority vote:    0.168
+
+         Relative overfitting rate R: mean=0.562, sd=0.086
+
       **Key Insights:**
 
-      1. Decision trees with no depth limit drive the apparent error to ≈ 0 (they interpolate the training data). The relative overfitting rate in this simulation averages :math:`R \approx 0.34`: the trees overfit, but their out-of-bag error (≈ 0.17) is still far better than the no-information rate (≈ 0.5).
+      1. Decision trees with no depth limit drive the apparent error to ≈ 0 (they interpolate the training data). The relative overfitting rate in this simulation averages :math:`R \approx 0.56`: the out-of-bag error of a single tree (≈ 0.28) lies a little more than halfway from the apparent error (0) to the no-information rate (≈ 0.5).
 
-      2. Because the apparent error is 0, both bootstrap estimators reduce to scaled OOB error and are strongly optimistic here (bias ≈ −0.14 for .632 and ≈ −0.13 for .632+, against a true error near 0.25). The .632+ correction helps only marginally when :math:`R` is far from 1.
+      2. The out-of-bag error is mildly pessimistic (bias ≈ +0.03), as the main text predicts: each tree is trained on only about 63% of the distinct observations. Because the apparent error is 0, the .632 estimator is just 0.632 times the OOB error and is clearly optimistic (bias ≈ −0.07). This is the overfitting case that motivated .632+, which shifts weight toward the OOB error and removes most of that bias (bias ≈ −0.03, RMSE 0.037).
 
-      3. The CV estimators are nearly unbiased in this setting (bias ≈ +0.008 for 10-fold, ≈ +0.001 for LOOCV), and 10-fold CV has lower variance than LOOCV (SD 0.035 vs 0.045). In RMSE terms, both CV methods dominate the bootstrap estimators for this unstable classifier.
+      3. The CV estimators are nearly unbiased in this setting (bias ≈ +0.008 for 10-fold, ≈ +0.001 for LOOCV), and 10-fold CV has lower variance than LOOCV (SD 0.035 vs 0.045). In RMSE terms .632+ (0.037) is competitive with 10-fold CV (0.035) and better than LOOCV (0.045); the bootstrap estimators have the smallest standard deviations (about 0.026).
 
-      4. **Use bootstrap** when: training is expensive, you need uncertainty on predictions, or the model is unstable. **Use CV** when: interpretability matters, training is fast, or you need confidence in a specific fold structure.
+      4. **How the OOB error is aggregated matters.** Averaging the 0-1 losses, as the definition of :math:`\widehat{\text{Err}}^{(1)}` requires, gives 0.28. Taking a majority vote of the trees that excluded each observation gives 0.17, far *below* the true error of a single tree (0.25). That number is the out-of-bag error of a bagged ensemble of about 180 trees, a different and much better predictor. Substituting it into .632 or .632+ would make both look badly optimistic and would hide the fact that .632+ works here.
+
+      5. **Use bootstrap** when: training is expensive, you need uncertainty on predictions, or the model is unstable. **Use CV** when: interpretability matters, training is fast, or you need confidence in a specific fold structure.
 
 
 .. admonition:: Exercise 4.8.5: Deployment-Aligned CV for Clustered Data
@@ -2060,7 +2088,7 @@ These exercises develop your understanding of cross-validation from basic implem
 
       Bengio & Grandvalet (2004) proved that no universal unbiased estimator exists for the variance of K-fold CV. This exercise explores the practical implications and workarounds.
 
-   a. For a linear regression problem, compute the "naive" variance estimate (treating fold errors as independent). Compare it to the empirical variance from 200 repeated CV runs. By what factor does the naive estimate underestimate?
+   a. For a linear regression problem, compute the "naive" variance estimate (treating fold errors as independent). Compare it to the variance of the CV estimate across 2,000 independently simulated data sets. By what factor does the naive estimate underestimate? For contrast, also compute the variance of the CV estimate over 200 reshuffles of the folds on *one* fixed data set. Why is that not the variance of the CV estimator?
 
    b. Implement the Nadeau-Bengio corrected t-test for comparing two models (e.g., linear regression vs. ridge regression). Apply it to test whether one significantly outperforms the other.
 
@@ -2079,57 +2107,74 @@ These exercises develop your understanding of cross-validation from basic implem
          from sklearn.datasets import make_regression
          from scipy import stats
 
-         X, y = make_regression(n_samples=200, n_features=20, noise=10, random_state=42)
+         X, y, coef = make_regression(n_samples=200, n_features=20, noise=10,
+                                      random_state=42, coef=True)
 
-         # Part (a): Naive vs empirical variance
+         # Part (a): Naive variance vs the variance of the CV estimate across data sets
          K = 10
-         n_reps = 200
+         n_reps = 2000
+         rng = np.random.default_rng(0)
 
+         def cv_run(X_r, y_r, seed):
+             """One K-fold run: the CV estimate and its naive variance s²_fold / K."""
+             kf = KFold(n_splits=K, shuffle=True, random_state=seed)
+             fold_errors = []
+
+             for train_idx, test_idx in kf.split(X_r):
+                 model = LinearRegression()
+                 model.fit(X_r[train_idx], y_r[train_idx])
+                 y_pred = model.predict(X_r[test_idx])
+                 mse = np.mean((y_r[test_idx] - y_pred)**2)
+                 fold_errors.append(mse)
+
+             return np.mean(fold_errors), np.var(fold_errors, ddof=1) / K  # mean, SE² of mean
+
+         # (i) A fresh data set from the same model in every repetition
          cv_means = []
          naive_vars = []
 
          for rep in range(n_reps):
-             kf = KFold(n_splits=K, shuffle=True, random_state=rep)
-             fold_errors = []
-             
-             for train_idx, test_idx in kf.split(X):
-                 model = LinearRegression()
-                 model.fit(X[train_idx], y[train_idx])
-                 y_pred = model.predict(X[test_idx])
-                 mse = np.mean((y[test_idx] - y_pred)**2)
-                 fold_errors.append(mse)
-             
-             cv_means.append(np.mean(fold_errors))
-             naive_vars.append(np.var(fold_errors, ddof=1) / K)  # SE² of mean
+             X_r = rng.normal(size=(200, 20))
+             y_r = X_r @ coef + rng.normal(0, 10, size=200)
+             cv_mean, naive_var = cv_run(X_r, y_r, seed=rep)
+             cv_means.append(cv_mean)
+             naive_vars.append(naive_var)
 
-         empirical_var = np.var(cv_means)
+         true_var = np.var(cv_means, ddof=1)
          mean_naive_var = np.mean(naive_vars)
-         underestimation_factor = empirical_var / mean_naive_var
+         underestimation_factor = true_var / mean_naive_var
+
+         # (ii) The SAME data set every time; only the fold assignment is reshuffled
+         resplit_means = [cv_run(X, y, seed=rep)[0] for rep in range(200)]
+         resplit_var = np.var(resplit_means, ddof=1)
 
          print("Part (a): Variance estimation")
-         print(f"  Empirical variance of CV:    {empirical_var:.4f}")
-         print(f"  Mean naive variance estimate: {mean_naive_var:.4f}")
-         print(f"  Underestimation factor:       {underestimation_factor:.2f}x")
+         print(f"  Variance of CV across data sets:       {true_var:.2f}")
+         print(f"  Mean naive variance estimate:          {mean_naive_var:.2f}")
+         print(f"  Underestimation factor:                {underestimation_factor:.2f}x")
+         print(f"  Variance over re-splits of one data set: {resplit_var:.2f}")
+         print(f"  SD of the CV estimate: {np.sqrt(true_var):.1f};  "
+               f"typical SD of the {K} fold errors: {np.sqrt(K * mean_naive_var):.1f}")
 
          # Part (b): Nadeau-Bengio corrected t-test
          def corrected_cv_ttest(scores_A, scores_B, n, K):
              d = np.array(scores_A) - np.array(scores_B)
              d_bar = np.mean(d)
              var_d = np.var(d, ddof=1)
-             
+
              n_train = n * (K - 1) // K
              n_test = n // K
              correction = (1/K) + (n_test / n_train)
-             
+
              se_corrected = np.sqrt(correction * var_d)
              t_stat = d_bar / se_corrected if se_corrected > 0 else 0
              p_value = 2 * stats.t.sf(np.abs(t_stat), df=K-1)
-             
+
              return {'t': t_stat, 'p': p_value, 'diff': d_bar, 'se': se_corrected}
 
          # Compare Linear vs Ridge
          kf = KFold(n_splits=10, shuffle=True, random_state=42)
-         scores_lr = -cross_val_score(LinearRegression(), X, y, cv=kf, 
+         scores_lr = -cross_val_score(LinearRegression(), X, y, cv=kf,
                                        scoring='neg_mean_squared_error')
          scores_ridge = -cross_val_score(Ridge(alpha=1.0), X, y, cv=kf,
                                           scoring='neg_mean_squared_error')
@@ -2150,16 +2195,35 @@ These exercises develop your understanding of cross-validation from basic implem
          print(f"  Mean MSE: {np.mean(repeated_scores):.4f}")
          print(f"  SE (100 folds): {np.std(repeated_scores) / np.sqrt(100):.4f}")
 
+      .. code-block:: text
+
+         Part (a): Variance estimation
+           Variance of CV across data sets:       155.08
+           Mean naive variance estimate:          127.82
+           Underestimation factor:                1.21x
+           Variance over re-splits of one data set: 6.94
+           SD of the CV estimate: 12.5;  typical SD of the 10 fold errors: 35.8
+
+         Part (b): Model comparison (Linear vs Ridge)
+           Mean difference: -0.7530
+           Corrected SE:    3.1212
+           t-statistic:     -0.2413
+           p-value:         0.8148
+
+         Part (c): Repeated 10×10 CV
+           Mean MSE: 115.4725
+           SE (100 folds): 3.6692
+
       **Key Insights:**
 
-      1. The naive variance estimator typically underestimates by 1.5-3x due to positive correlation between fold errors.
+      1. Across data sets, the naive variance estimate :math:`s^2_{\text{fold}}/K` is too small: here by a factor of about 1.2 in variance (about 10% in standard error). The cause is the positive correlation between fold errors, which share most of their training data, and the gap grows for less stable learners. Reshuffling the folds of one fixed data set measures something else: only the variability due to the split, which here is about 18 times *smaller* than the naive estimate. It is not the variance of the CV estimator (compare Exercise 4.8.2, insight 3).
 
       2. The corrected t-test inflates the SE to account for train/test overlap, giving more conservative p-values.
 
       3. Repeated K-fold helps by averaging over different splits, but the fundamental impossibility remains.
 
       4. **Practical advice**: 
-         - Report CV mean ± within-run SD (acknowledging it underestimates true uncertainty)
+         - Report the CV mean with the naive standard error :math:`s_{\text{fold}}/\sqrt{K}`, noting that it tends to be too small. The standard deviation of the fold errors itself (about 36 here) is not the standard error of the mean (about 12)
          - Use repeated K-fold for stability
          - Focus on relative comparisons rather than absolute error magnitudes
          - Consider bootstrap methods for prediction error if variance estimation is critical

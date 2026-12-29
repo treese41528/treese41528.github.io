@@ -1182,11 +1182,20 @@ Thinning
 the rest. Thinning reduces storage requirements and produces samples with lower autocorrelation,
 but it does so at the cost of discarding real information.
 
-The ESS of a thinned chain by factor :math:`k` is approximately :math:`\mathrm{ESS}/k` if the
-original chain has autocorrelation falling to zero by lag :math:`k`. Since ESS is what
-determines the accuracy of posterior estimates, thinning by :math:`k` and running the chain for
-:math:`k` times as long is equivalent in ESS terms — but the unthinned long chain is preferable
-because it uses all available computation.
+Thinning by :math:`k` never increases the ESS of a chain of fixed length, but how much ESS it
+*loses* depends on the autocorrelation. If successive draws are nearly independent, every draw
+carries its own information, and the thinned chain keeps only about :math:`1/k` of the ESS. If
+the chain is highly autocorrelated (autocorrelation time :math:`\tau = S/\mathrm{ESS}` much
+larger than :math:`k`), draws :math:`k` apart are still strongly correlated, and the thinned
+chain keeps almost all of the ESS: the discarded draws were near-copies of the ones kept. For an
+AR(1)-like chain with lag-1 autocorrelation :math:`\rho_1`,
+
+.. math::
+
+   \mathrm{ESS}_{\text{thin}} \approx \frac{S}{k} \cdot \frac{1 - \rho_1^k}{1 + \rho_1^k}
+
+Either way, the unthinned chain contains at least as much information as the thinned one, so
+thinning saves storage and nothing else.
 
 **The practical rule**: do not thin unless storage is a genuine constraint. Run longer chains
 instead. Modern probabilistic programming languages store samples efficiently; unless you are
@@ -1198,7 +1207,7 @@ unthinned chain is almost always worth it.
 
    **Thinning as a substitute for longer chains.** A common misconception is that thinning by
    factor :math:`k` "fixes" a chain with high autocorrelation. It does not — it merely reduces
-   the apparent autocorrelation at the cost of discarding samples and reducing ESS. If your
+   the apparent autocorrelation by discarding samples; the ESS does not go up. If your
    chain has high autocorrelation (small ESS/S ratio), the correct remedy is to run more
    iterations, reparameterise the model, or improve the proposal distribution — not to thin.
    **Reparameterisation** means expressing the same model using different parameter variables
@@ -1206,8 +1215,10 @@ unthinned chain is almost always worth it.
    :math:`\sigma^2` with its logarithm :math:`\log\sigma`, or standardising predictors so that
    regression coefficients live on a similar scale. A well-chosen reparameterisation can
    dramatically reduce posterior correlations and allow the chain to mix in far fewer steps.
-   Thinning a chain with ESS/S = 0.05 by factor 10 gives an unthinned-equivalent chain with
-   ESS/S ≈ 0.5, but at 10× the wall-clock cost. Better proposals or reparameterisation get you
+   Thinning a chain with ESS/S = 0.05 by factor 10 leaves one-tenth as many draws with
+   ESS/S ≈ 0.5: nearly the same ESS as before, held in fewer draws, and no more information
+   than the chain you started with. A thinned chain of the original length with that ratio
+   would cost 10× the wall-clock time. Better proposals or reparameterisation get you
    ESS/S > 0.5 with no cost increase.
 
 Number of Chains
@@ -1443,7 +1454,7 @@ Exercises
 .. admonition:: Exercise 5.4.4: Interpreting ArviZ Output
    :class: exercise
 
-   An ``az.summary`` table for a logistic regression model produces the following excerpt::
+   An ``az.summary`` table for a logistic regression model (4 chains of 1,000 draws each) produces the following excerpt::
 
       variable   mean    sd    hdi_3%  hdi_97%  mcse_mean  ess_bulk  ess_tail  r_hat
       beta_0     1.23  0.18    0.91     1.57      0.022       65        41      1.18
@@ -1464,9 +1475,12 @@ Exercises
       the 3% and 97% HDI bounds in this row cannot be trusted). All three diagnostics flag
       non-convergence.
 
-      **(b)** Thinning by 10 would reduce ``ess_bulk`` from 65 to approximately 7 and
-      ``ess_tail`` from 41 to approximately 4. This would make the problem dramatically worse.
-      Thinning reduces ESS; it is not a remedy for poor mixing.
+      **(b)** Thinning will not help. With ``ess_bulk = 65`` from 4,000 draws, the
+      autocorrelation time is about 60, so draws ten apart are still strongly correlated. The
+      400 thinned draws would have ``ess_bulk`` of roughly 60–65 and ``ess_tail`` of roughly 40:
+      essentially unchanged, not improved. And ``r_hat`` would stay near 1.18, because thinning
+      does nothing about the chains disagreeing with one another. Thinning discards 90% of the
+      draws and leaves the convergence failure untouched; it is not a remedy for poor mixing.
 
       **(c)** (i) Increase the number of post-warmup draws — run 5,000 or 10,000 iterations per
       chain. (ii) Check for and address model misspecification or parameter non-identifiability

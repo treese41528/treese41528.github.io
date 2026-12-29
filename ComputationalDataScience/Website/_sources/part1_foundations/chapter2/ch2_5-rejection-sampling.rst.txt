@@ -274,11 +274,11 @@ Given :math:`\tilde{f}` and :math:`g`, we must compute :math:`M^*` from :eq:`opt
    
    .. math::
    
-      M^* = f(x^*) = \frac{(0.2308)^{1.5}(0.7692)^5}{B(2.5, 6)} \approx 2.61
+      M^* = f(x^*) = \frac{(0.2308)^{1.5}(0.7692)^5}{B(2.5, 6)} \approx 2.627
    
-   **Acceptance rate (Case 1, normalized)**: :math:`P(\text{accept}) = 1/M^* \approx 38.3\%`.
+   **Acceptance rate (Case 1, normalized)**: :math:`P(\text{accept}) = 1/M^* \approx 38.1\%`.
    
-   **Alternative (unnormalized)**: If using the kernel :math:`\tilde{f}(x) = x^{1.5}(1-x)^5` directly, then :math:`M^* = k(x^*) \approx 0.0297` and :math:`C = B(2.5, 6) \approx 0.01137`, giving :math:`P(\text{accept}) = C/M^* \approx 38.3\%`—the same result.
+   **Alternative (unnormalized)**: If using the kernel :math:`\tilde{f}(x) = x^{1.5}(1-x)^5` directly, then :math:`M^* = k(x^*) \approx 0.02986` and :math:`C = B(2.5, 6) \approx 0.01137`, giving :math:`P(\text{accept}) = C/M^* \approx 38.1\%`—the same result.
 
 Numerical Approaches for Finding M
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -359,7 +359,7 @@ Choosing a good proposal is both art and science. The goal is to minimize :math:
 
 **Principle 1: Support coverage is necessary but not sufficient**
 
-The proposal must satisfy :math:`g(x) > 0` wherever :math:`\tilde{f}(x) > 0`. But merely covering the support can yield terrible efficiency. For Beta(0.5, 5) on :math:`[0, 1]`, a Uniform(0, 1) proposal gives :math:`M \approx 5.7` (17.5% acceptance), while a well-tuned Beta proposal achieves :math:`M \approx 1.3` (77% acceptance).
+The proposal must satisfy :math:`g(x) > 0` wherever :math:`\tilde{f}(x) > 0`. But merely covering the support can yield terrible efficiency. For Beta(2, 8) on :math:`[0, 1]`, a Uniform(0, 1) proposal gives :math:`M \approx 3.53` (28% acceptance), while a Beta(1.5, 6) proposal achieves :math:`M \approx 1.17` (85% acceptance); the comparison below shows the calculation.
 
 **The Fundamental Requirement**
 
@@ -381,7 +381,7 @@ If the target has heavier tails than the proposal, the ratio :math:`\tilde{f}(x)
 
 **Principle 3: Match singularities for unbounded densities**
 
-If :math:`\tilde{f}(x) \to \infty` at some point (e.g., Beta(0.5, 2) near :math:`x = 0`), a bounded proposal cannot dominate. The proposal must have a matching or stronger singularity. See Exercise 2 for the Gamma(0.5, 1) case.
+If :math:`\tilde{f}(x) \to \infty` at some point (e.g., Beta(0.5, 2) near :math:`x = 0`), a bounded proposal cannot dominate. The proposal must have a matching or stronger singularity. For Beta(0.5, 5), for example, a uniform proposal fails outright (:math:`M = \infty`), while the proposal Beta(0.5, 1), sampled exactly as :math:`X = U^2`, matches the singularity: :math:`f(x)/g(x) = 2(1-x)^4/B(0.5, 5) \le 2/B(0.5, 5) \approx 2.46`, about 41% acceptance. See Exercise 3 for the Beta(0.5, 0.5) (arcsine) case, where the density is unbounded at both endpoints.
 
 **Principle 4: Shape matching minimizes M**
 
@@ -763,7 +763,7 @@ This construction is **guaranteed valid** for log-concave targets.
    .. code-block:: python
 
       import numpy as np
-      from scipy import stats
+      from scipy import stats, integrate
 
       target = stats.beta(5, 5)
       
@@ -794,7 +794,7 @@ This construction is **guaranteed valid** for log-concave targets.
       print(f"Violations: {violations} (should be 0)")
       
       # Squeeze efficiency
-      squeeze_area = np.trapz(squeeze_vals, x_test)
+      squeeze_area = integrate.trapezoid(squeeze_vals, x_test)
       print(f"Squeeze area: {squeeze_area:.4f} (must be ≤ 1)")
       print(f"Fast-accept fraction: ~{squeeze_area:.1%}")
 
@@ -944,49 +944,68 @@ The Gamma distribution with non-integer shape parameter has no simple transforma
 
 **Target**: :math:`\text{Gamma}(\alpha, 1)` with :math:`\alpha > 0`
 
-For :math:`\alpha \ge 1`, Ahrens-Dieter and other algorithms use rejection with carefully chosen envelopes. Here's a simplified version using an exponential proposal for :math:`\alpha \ge 1`:
+For :math:`\alpha \ge 1`, Ahrens-Dieter and other algorithms use rejection with carefully chosen envelopes. Here's a simplified version using an exponential proposal :math:`g(x) = \lambda e^{-\lambda x}` for :math:`\alpha \ge 1`.
+
+**Finding the envelope constant.** The ratio of target to proposal is
+
+.. math::
+
+   \frac{f(x)}{g(x)} = \frac{x^{\alpha-1}\, e^{-(1-\lambda)x}}{\lambda\,\Gamma(\alpha)}
+
+Setting the derivative of its logarithm to zero, :math:`(\alpha-1)/x - (1-\lambda) = 0`, gives the maximiser :math:`x^* = (\alpha-1)/(1-\lambda)`. With the rate :math:`\lambda = 1/\alpha` this is :math:`x^* = \alpha`, so
+
+.. math::
+
+   M = \frac{f(\alpha)}{g(\alpha)} = \frac{\alpha^{\alpha}\, e^{1-\alpha}}{\Gamma(\alpha)}
+
+Note that :math:`x^*` is *not* the mode :math:`\alpha - 1` of :math:`f`. The ratio :math:`f/g` peaks at the mode of :math:`f` only when :math:`g` is flat, as with the uniform proposals in the Beta examples. Evaluating the ratio at the mode here would give an :math:`M` that is too small: the envelope would be violated and the sampler silently biased. The rate :math:`\lambda = 1/\alpha` is the one that makes :math:`M` smallest.
 
 .. code-block:: python
 
-   def gamma_rejection(alpha, n_samples, seed=None):
+   import math
+   import numpy as np
+   from scipy import stats
+
+   def gamma_rejection(alpha, n_samples, seed=None, rng=None):
        """
        Sample Gamma(alpha, 1) using rejection with exponential envelope.
-       
+
        Uses normalized densities throughout.
        """
-       if alpha < 1:
-           # Use transformation: Gamma(alpha) = Gamma(alpha+1) * U^(1/alpha)
-           samples = gamma_rejection(alpha + 1, n_samples, seed)
+       if rng is None:
            rng = np.random.default_rng(seed)
+
+       if alpha < 1:
+           # Gamma(alpha) = Gamma(alpha+1) * U^(1/alpha), with U independent of
+           # the Gamma(alpha+1) draw: both come from the same generator
+           samples = gamma_rejection(alpha + 1, n_samples, rng=rng)
            u = rng.random(n_samples)
            return samples * u**(1/alpha)
-       
-       rng = np.random.default_rng(seed)
-       
-       # For alpha >= 1, use exponential(1/alpha) as proposal
+
+       # For alpha >= 1, use Exponential(rate = 1/alpha) as proposal
        rate = 1 / alpha
-       mode = alpha - 1
-       
-       # M = f(mode) / g(mode) where both are normalized
-       f_mode = mode**(alpha - 1) * np.exp(-mode) / np.math.gamma(alpha)
-       g_mode = rate * np.exp(-rate * mode)
-       M = f_mode / g_mode * 1.01  # safety margin
-       
+
+       # f/g is largest at x* = alpha, NOT at the mode alpha - 1 of f
+       x_star = alpha
+       f_star = x_star**(alpha - 1) * np.exp(-x_star) / math.gamma(alpha)
+       g_star = rate * np.exp(-rate * x_star)
+       M = f_star / g_star        # = alpha^alpha * exp(1 - alpha) / Gamma(alpha)
+
        samples = []
        n_proposals = 0
-       
+
        while len(samples) < n_samples:
            x = rng.exponential(1 / rate)  # Exp(rate) sample
            u = rng.random()
            n_proposals += 1
-           
+
            # Both pdfs normalized
-           f_x = x**(alpha - 1) * np.exp(-x) / np.math.gamma(alpha)
+           f_x = x**(alpha - 1) * np.exp(-x) / math.gamma(alpha)
            g_x = rate * np.exp(-rate * x)
-           
+
            if u <= f_x / (M * g_x):
                samples.append(x)
-       
+
        # Case 1 (normalized): acceptance = 1/M
        print(f"Gamma({alpha}): acceptance rate = {len(samples)/n_proposals:.1%} (theory: 1/M = {1/M:.1%})")
        return np.array(samples)
@@ -995,6 +1014,26 @@ For :math:`\alpha \ge 1`, Ahrens-Dieter and other algorithms use rejection with 
    samples = gamma_rejection(2.5, 10000, seed=42)
    print(f"Sample mean: {samples.mean():.3f} (theory: 2.5)")
    print(f"Sample var:  {samples.var():.3f} (theory: 2.5)")
+   print(f"K-S test against Gamma(2.5): p = {stats.kstest(samples, 'gamma', args=(2.5,)).pvalue:.2f}")
+
+   # Shape below 1, through the transformation
+   samples = gamma_rejection(0.5, 10000, seed=42)
+   print(f"Sample mean: {samples.mean():.3f} (theory: 0.5)")
+   print(f"Sample var:  {samples.var():.3f} (theory: 0.5)")
+   print(f"K-S test against Gamma(0.5): p = {stats.kstest(samples, 'gamma', args=(0.5,)).pvalue:.2f}")
+
+**Output**::
+
+   Gamma(2.5): acceptance rate = 59.7% (theory: 1/M = 60.3%)
+   Sample mean: 2.485 (theory: 2.5)
+   Sample var:  2.452 (theory: 2.5)
+   K-S test against Gamma(2.5): p = 0.40
+   Gamma(1.5): acceptance rate = 79.0% (theory: 1/M = 79.5%)
+   Sample mean: 0.498 (theory: 0.5)
+   Sample var:  0.497 (theory: 0.5)
+   K-S test against Gamma(0.5): p = 0.91
+
+For :math:`\alpha = 2.5` the envelope constant is :math:`M = 1.659`, so about 60% of proposals are accepted. The shape-0.5 case runs the Gamma(1.5) sampler and multiplies each draw by :math:`U^{1/\alpha}`. That uniform must be independent of the Gamma draw, which is why both come from the same generator, not from two generators started with the same seed.
 
 
 Example 3: Custom Posterior Distribution (Unnormalized)
@@ -2282,7 +2321,7 @@ These exercises build your understanding of rejection sampling from geometric in
       .. code-block:: python
 
          import numpy as np
-         from scipy import stats
+         from scipy import stats, integrate
          import time
 
          def design_squeeze():
@@ -2560,7 +2599,7 @@ These exercises build your understanding of rejection sampling from geometric in
              print(f"Violations: {violations}")
 
              # Squeeze efficiency (numerical integration)
-             squeeze_area = np.trapz(squeeze_vals, x_grid)
+             squeeze_area = integrate.trapezoid(squeeze_vals, x_grid)
              print(f"\nSqueeze efficiency:")
              print(f"  Area under secant squeeze: {squeeze_area:.4f}")
              print(f"  Area under target: 1.0000")
@@ -2930,7 +2969,7 @@ These exercises build your understanding of rejection sampling from geometric in
       .. code-block:: python
 
          import numpy as np
-         from scipy import stats, optimize
+         from scipy import stats, optimize, integrate
 
          def setup_problem():
              """Define the Bayesian inference problem."""
@@ -3043,7 +3082,7 @@ These exercises build your understanding of rejection sampling from geometric in
              print(f"  M = {M:.4f}")
              print(f"  Max ratio at λ = {lam_grid[max_idx]:.4f}")
              # Unnormalized kernel => expected acceptance is C/M (Case 2)
-             C = np.trapz([posterior_kernel(l) for l in lam_grid], lam_grid)
+             C = integrate.trapezoid([posterior_kernel(l) for l in lam_grid], lam_grid)
              print(f"  Expected acceptance rate (C/M): ~{C/M:.1%}")
 
              return posterior_kernel, proposal, M, post_mode
@@ -3233,7 +3272,7 @@ Rejection sampling provides exact samples from any distribution we can evaluate 
 
    4. **Normalization not needed**: The algorithm works for unnormalized densities—essential for Bayesian inference where :math:`p(\theta|x) \propto p(x|\theta)p(\theta)`.
 
-   5. **Proposal design**: Match proposal tails to target tails. Support of :math:`g` must cover support of :math:`\tilde{f}`. For bounded support, uniform proposals often suffice.
+   5. **Proposal design**: Match proposal tails to target tails. Support of :math:`g` must cover support of :math:`\tilde{f}`. For bounded support and a bounded density, uniform proposals often suffice; if the density diverges at an endpoint (a Beta with :math:`\alpha < 1` or :math:`\beta < 1`), the proposal needs a matching singularity.
 
    6. **Valid squeeze construction**: For log-concave targets, use secant lines in log-space. Naive tent constructions in density space are often invalid.
 

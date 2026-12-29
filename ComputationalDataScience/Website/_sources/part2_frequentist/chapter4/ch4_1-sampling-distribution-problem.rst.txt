@@ -479,7 +479,7 @@ The bootstrap does not derive :math:`G`; it **simulates** an approximation to :m
 **Why This Works (Informally)**
 
 1. The empirical distribution :math:`\hat{F}_n` converges to :math:`F` (Glivenko-Cantelli theorem)
-2. For "nice" functionals :math:`T`, if :math:`\hat{F}_n \approx F`, then :math:`G_{\hat{F}_n} \approx G_F`
+2. For "nice" functionals :math:`T`, if :math:`\hat{F}_n \approx F`, then the distribution of :math:`\hat{\theta}^* - \hat{\theta}` under :math:`\hat{F}_n` is close to the distribution of :math:`\hat{\theta} - \theta` under :math:`F`, where :math:`\hat{\theta}^*` is the statistic recomputed on a resample. The bootstrap imitates the *error* of the estimate, not its location
 3. We can compute :math:`G_{\hat{F}_n}` by Monte Carlo: resample from :math:`\hat{F}_n` (i.e., sample with replacement from the data)
 
 **The Conceptual Shift**
@@ -612,13 +612,13 @@ Assume the population belongs to a parametric family: :math:`F \in \{F_\eta : \e
 
 **Mathematical Justification**
 
-The parametric bootstrap approximates:
+The parametric bootstrap approximates the distribution of the estimation error:
 
 .. math::
 
-   G_F(t) = P_F\{T(X_1, \ldots, X_n) \leq t\} \approx G_{F_{\hat{\eta}}}(t) = P_{F_{\hat{\eta}}}\{T(X_1^*, \ldots, X_n^*) \leq t\}
+   P_F\{\hat{\theta} - \theta \leq t\} \approx P_{F_{\hat{\eta}}}\{\hat{\theta}^* - \theta_{\hat{\eta}} \leq t\}
 
-If the parametric model is correct (i.e., :math:`F = F_{\eta_0}` for some :math:`\eta_0`) and :math:`\hat{\eta}` is consistent, then :math:`G_{F_{\hat{\eta}}}` converges to :math:`G_F`.
+where :math:`\hat{\theta} = T(X_1, \ldots, X_n)`, :math:`\hat{\theta}^* = T(X_1^*, \ldots, X_n^*)`, and :math:`\theta_{\hat{\eta}}` is the value of the parameter under the fitted model :math:`F_{\hat{\eta}}` (it equals :math:`\hat{\theta}` whenever :math:`\hat{\theta}` is computed from the fitted model, as an MLE is). If the parametric model is correct (i.e., :math:`F = F_{\eta_0}` for some :math:`\eta_0`) and :math:`\hat{\eta}` is consistent, then the distribution of :math:`\sqrt{n}(\hat{\theta}^* - \theta_{\hat{\eta}})` under :math:`F_{\hat{\eta}}` approaches that of :math:`\sqrt{n}(\hat{\theta} - \theta)` under :math:`F`. The bootstrap distribution :math:`G_{F_{\hat{\eta}}}` itself is centered at :math:`\theta_{\hat{\eta}}`, not at :math:`\theta`: it estimates the shape and spread of the error, not the location of :math:`G_F`.
 
 **Strengths**
 
@@ -724,17 +724,19 @@ Simulate datasets by resampling with replacement from :math:`\{X_1, \ldots, X_n\
 
 **Mathematical Justification**
 
-The nonparametric bootstrap approximates:
+The nonparametric bootstrap approximates the distribution of the estimation error:
 
 .. math::
    :label: bootstrap-approx
 
-   G_F(t) = P_F\{T(X_1, \ldots, X_n) \leq t\} \approx G_{\hat{F}_n}(t) = P_{\hat{F}_n}\{T(X_1^*, \ldots, X_n^*) \leq t\}
+   P_F\{\hat{\theta} - \theta \leq t\} \approx P_{\hat{F}_n}\{\hat{\theta}^* - \hat{\theta} \leq t\}
+
+where :math:`\hat{\theta} = T(X_1, \ldots, X_n)` and :math:`\hat{\theta}^* = T(X_1^*, \ldots, X_n^*)`. Note the centering. The bootstrap distribution :math:`G_{\hat{F}_n}` sits around :math:`\hat{\theta}`, while the sampling distribution :math:`G_F` sits around :math:`\theta`; the two are not close as distributions. What the bootstrap reproduces is the distribution of the error, which is why the bootstrap bias estimate subtracts :math:`\hat{\theta}`.
 
 The justification for the bootstrap approximation :eq:`bootstrap-approx` rests on:
 
 1. **Consistency of** :math:`\hat{F}_n`: By Glivenko-Cantelli, :math:`\|\hat{F}_n - F\|_\infty \to 0` almost surely
-2. **Continuity of the functional**: For "smooth" functionals, :math:`G_{\hat{F}_n} \to G_F` when :math:`\hat{F}_n \to F`
+2. **Continuity of the functional**: For "smooth" functionals, the distribution of :math:`\sqrt{n}(\hat{\theta}^* - \hat{\theta})` under :math:`\hat{F}_n` approaches that of :math:`\sqrt{n}(\hat{\theta} - \theta)` under :math:`F` when :math:`\hat{F}_n \to F`
 
 We develop this rigorously in :ref:`Section 4.2 <ch4_2-empirical-distribution-plugin>`.
 
@@ -1121,7 +1123,7 @@ Scenario 3: Small Samples from Non-Normal Populations
 Asymptotic theory describes behavior as :math:`n \to \infty`. For small :math:`n`, the CLT approximation may be poor, especially for:
 
 - **Skewed populations**: The symmetric normal approximation is inappropriate
-- **Heavy-tailed populations**: The sample mean has higher variance than the CLT suggests
+- **Heavy-tailed populations**: Rare extreme values make :math:`\bar{X}` and :math:`S` erratic, so the normal approximation is reached slowly. When the tails are symmetric the t-interval tends to be slightly conservative rather than too narrow (see the simulation below)
 - **Discrete populations**: The approximation can be noticeably discrete for small :math:`n`
 
 **Theoretical Background: Berry-Esseen Bound**
@@ -1176,29 +1178,66 @@ The bound shows that convergence is :math:`O(1/\sqrt{n})` and is slower when the
        
        return results
 
-   # Test on exponential (skewed) and t_3 (heavy-tailed)
+   # Three populations: skewed, symmetric with heavy tails, and normal
    n_values = [10, 20, 30, 50, 100, 200]
+   populations = [
+       ("Exponential(1) [skewed: skewness = 2]", stats.expon, {'scale': 1}),
+       ("t(3) [symmetric, heavy tails]", stats.t, {'df': 3}),
+       ("Normal(0,1)", stats.norm, {}),
+   ]
 
    print("="*60)
    print("T-INTERVAL COVERAGE BY SAMPLE SIZE")
    print("="*60)
    print(f"\nNominal coverage: 95%")
 
-   # Exponential(1): skewness = 2
-   exp_coverage = coverage_study(stats.expon, {'scale': 1}, n_values)
-   print(f"\nExponential(1) [skewness = 2]:")
-   for n, cov in exp_coverage.items():
-       flag = " ⚠" if cov < 0.93 else ""
-       print(f"  n = {n:3d}: {cov:.3f}{flag}")
+   for label, distribution, params in populations:
+       coverage = coverage_study(distribution, params, n_values)
+       print(f"\n{label}:")
+       for n, cov in coverage.items():
+           flag = " ⚠" if cov < 0.93 else ""
+           print(f"  n = {n:3d}: {cov:.3f}{flag}")
 
-**Interpretation**: For skewed (exponential) and heavy-tailed (t_3) populations, t-intervals undercover for small :math:`n`. Coverage approaches 95% only for :math:`n \geq 50-100`. Normal data achieves correct coverage even for :math:`n = 10`.
+.. code-block:: text
+
+   ============================================================
+   T-INTERVAL COVERAGE BY SAMPLE SIZE
+   ============================================================
+
+   Nominal coverage: 95%
+
+   Exponential(1) [skewed: skewness = 2]:
+     n =  10: 0.900 ⚠
+     n =  20: 0.914 ⚠
+     n =  30: 0.925 ⚠
+     n =  50: 0.935
+     n = 100: 0.943
+     n = 200: 0.948
+
+   t(3) [symmetric, heavy tails]:
+     n =  10: 0.961
+     n =  20: 0.960
+     n =  30: 0.954
+     n =  50: 0.956
+     n = 100: 0.953
+     n = 200: 0.954
+
+   Normal(0,1):
+     n =  10: 0.949
+     n =  20: 0.952
+     n =  30: 0.954
+     n =  50: 0.950
+     n = 100: 0.951
+     n = 200: 0.950
+
+**Interpretation**: Skewness, not heavy tails as such, is what breaks the t-interval. For the skewed exponential population, t-intervals undercover at small :math:`n` (0.900 at :math:`n = 10`, 0.914 at :math:`n = 20`) and approach 95% slowly (0.943 at :math:`n = 100`). For the symmetric heavy-tailed :math:`t_3` population the t-interval is slightly *conservative* (about 0.95 to 0.96 at every :math:`n`): the extreme values that pull :math:`\bar{X}` away from :math:`\mu` inflate :math:`S` even more, so the interval widens in exactly the samples where it needs to. Normal data achieve correct coverage even for :math:`n = 10`.
 
 .. figure:: https://pqyjaywwccbnqpwgeiuv.supabase.co/storage/v1/object/public/STAT%20418%20Images/assets/PartII/Chapter4/ch4_1_fig05_small_sample_heavy_tails.png
-   :alt: Coverage probability of t-intervals across sample sizes for normal, exponential, and t(3) distributions showing undercoverage for non-normal populations at small n
+   :alt: Coverage probability of t-intervals across sample sizes for normal, exponential, t(3) and uniform populations. Exponential data undercover at small n; t(3) data are slightly over-covered; normal and uniform data stay near 95 percent
    :align: center
    :width: 95%
 
-   **Figure 4.1.5**: T-Interval Coverage Depends on Population Shape. Coverage probability (y-axis) versus sample size (x-axis) for three populations. The horizontal line marks nominal 95% coverage. Normal populations achieve correct coverage even at :math:`n = 10`. Exponential (skewed) and :math:`t_3` (heavy-tailed) populations show substantial undercoverage for :math:`n < 50`, with coverage gradually improving toward the nominal level as :math:`n` increases.
+   **Figure 4.1.5**: T-Interval Coverage Depends on Population Shape. Coverage probability (y-axis) versus sample size (x-axis) for four populations. The horizontal line marks nominal 95% coverage. Normal and Uniform populations stay close to the nominal level even at :math:`n = 10`. The Exponential (skewed) population shows substantial undercoverage for :math:`n < 50`, improving only gradually as :math:`n` increases. The :math:`t_3` population (symmetric, heavy-tailed) is slightly *over*-covered at every :math:`n`: skewness, not heavy tails, is what makes t-intervals too short on one side.
 
 
 Scenario 4: Boundary and Extreme-Value Statistics
@@ -1366,7 +1405,7 @@ The key insight of the bootstrap is to extend the plug-in principle from **param
 
    **Parameter plug-in**: The parameter :math:`\theta = T(F)` is estimated by :math:`\hat{\theta} = T(\hat{F}_n)`.
    
-   **Uncertainty plug-in**: The sampling distribution :math:`G_F` of :math:`\hat{\theta}` is estimated by :math:`G_{\hat{F}_n}`.
+   **Uncertainty plug-in**: The sampling distribution :math:`G_F` of :math:`\hat{\theta}` is estimated by :math:`G_{\hat{F}_n}`. More precisely, the distribution of the error :math:`\hat{\theta} - \theta` is estimated by the distribution of :math:`\hat{\theta}^* - \hat{\theta}`, because :math:`G_{\hat{F}_n}` is centered at :math:`\hat{\theta}`, not at :math:`\theta`.
    
    Since we cannot draw new samples from the unknown :math:`F`, we draw samples from :math:`\hat{F}_n`—which means sampling with replacement from the observed data.
 
@@ -1392,7 +1431,7 @@ just as
 **Why This Should Work (Informal Argument)**
 
 1. :math:`\hat{F}_n \to F` as :math:`n \to \infty` (Glivenko-Cantelli theorem)
-2. If :math:`G` depends "continuously" on :math:`F`, then :math:`G_{\hat{F}_n} \to G_F`
+2. If the distribution of the error depends "continuously" on :math:`F`, then the distribution of :math:`\sqrt{n}(\hat{\theta}^* - \hat{\theta})` under :math:`\hat{F}_n` approaches that of :math:`\sqrt{n}(\hat{\theta} - \theta)` under :math:`F`
 3. We can compute :math:`G_{\hat{F}_n}` by Monte Carlo (resampling from :math:`\hat{F}_n`)
 
 The formal development of when this works is the subject of :ref:`Section 4.2 <ch4_2-empirical-distribution-plugin>`.
@@ -1414,13 +1453,13 @@ The rigorous justification for the bootstrap involves several deep results from 
 
       \|\hat{F}_n - F\|_\infty = \sup_x \left| \hat{F}_n(x) - F(x) \right| \xrightarrow{a.s.} 0 \quad \text{as } n \to \infty
 
-**Bootstrap Consistency**: Under regularity conditions, for a broad class of statistics:
+**Bootstrap Consistency**: The bootstrap does not reproduce the *location* of the sampling distribution: :math:`G_{\hat{F}_n}` is centered near :math:`\hat{\theta}`, while :math:`G_F` is centered near :math:`\theta`, and the two centers differ by an amount of the same order as the spread. What the bootstrap reproduces is the distribution of the *error*. Let :math:`\hat{\theta}^* = T(X_1^*, \ldots, X_n^*)` be the statistic computed on a resample. Under regularity conditions (for example, the sample mean when :math:`\text{Var}_F(X) < \infty`, or smooth functions of means):
 
 .. math::
 
-   \sup_t |G_{\hat{F}_n}(t) - G_F(t)| \xrightarrow{P} 0
+   \sup_t \left| P_{\hat{F}_n}\left\{\sqrt{n}(\hat{\theta}^* - \hat{\theta}) \leq t\right\} - P_F\left\{\sqrt{n}(\hat{\theta} - \theta) \leq t\right\} \right| \xrightarrow{P} 0
 
-The bootstrap distribution converges to the true sampling distribution in probability.
+In words, the bootstrap distribution of :math:`\hat{\theta}^* - \hat{\theta}` approximates the sampling distribution of :math:`\hat{\theta} - \theta`. This is why the bootstrap bias estimate is the mean of the :math:`\hat{\theta}^*` values minus :math:`\hat{\theta}`, and why the bootstrap standard error, a measure of spread that the shift does not affect, carries over directly.
 
 **When the Bootstrap Fails**
 
@@ -1619,7 +1658,7 @@ We documented scenarios where asymptotics are unreliable: non-smooth statistics,
 The bootstrap rests on extending plug-in estimation from parameters to distributions:
 
 - Parameter level: :math:`\theta = T(F) \to \hat{\theta} = T(\hat{F}_n)`
-- Distribution level: :math:`G_F \to G_{\hat{F}_n}`
+- Distribution level: :math:`G_F \to G_{\hat{F}_n}`, in the sense that the error :math:`\hat{\theta} - \theta` is imitated by :math:`\hat{\theta}^* - \hat{\theta}`
 
 **Looking Ahead**
 
@@ -1635,7 +1674,7 @@ The bootstrap rests on extending plug-in estimation from parameters to distribut
 
    3. **When asymptotics fail**: Non-smooth statistics (median), ratios, small samples from non-normal populations, and boundary parameters all cause classical asymptotic methods to perform poorly. The bootstrap provides a robust alternative.
 
-   4. **Plug-in principle**: The bootstrap extends plug-in estimation from parameters (:math:`\theta = T(F) \to T(\hat{F}_n)`) to sampling distributions (:math:`G_F \to G_{\hat{F}_n}`). This is justified by the consistency of :math:`\hat{F}_n` for :math:`F`.
+   4. **Plug-in principle**: The bootstrap extends plug-in estimation from parameters (:math:`\theta = T(F) \to T(\hat{F}_n)`) to sampling distributions (:math:`G_F \to G_{\hat{F}_n}`). This is justified by the consistency of :math:`\hat{F}_n` for :math:`F`. What carries over is the distribution of the error: :math:`\hat{\theta}^* - \hat{\theta}` stands in for :math:`\hat{\theta} - \theta`.
 
    5. **Two sources of uncertainty**: Statistical uncertainty (from finite :math:`n`) is what we want to estimate. Monte Carlo uncertainty (from finite :math:`B`) is computational noise we can reduce by increasing :math:`B`.
 
@@ -1803,4 +1842,30 @@ These exercises develop your understanding of the sampling distribution problem 
              
              return results
 
-      **Results**: Exponential and t(3) undercover for small :math:`n` (below 92-93%). Normal achieves ~95% for all :math:`n`. Both methods perform similarly for the mean—bootstrap advantages emerge for non-smooth statistics.
+         populations = [("Exponential(1)", stats.expon, {'scale': 1}),
+                        ("t(3)", stats.t, {'df': 3}),
+                        ("Normal(0,1)", stats.norm, {})]
+
+         print(f"{'Population':<16} {'n':>4} {'t-interval':>11} {'percentile':>11}")
+         for name, dist, params in populations:
+             results = coverage_study(dist, params, [10, 25, 50, 100])   # several minutes each
+             for n, (t_cov, boot_cov) in results.items():
+                 print(f"{name:<16} {n:>4} {t_cov:>11.3f} {boot_cov:>11.3f}")
+
+      .. code-block:: text
+
+         Population          n  t-interval  percentile
+         Exponential(1)     10       0.897       0.860
+         Exponential(1)     25       0.926       0.912
+         Exponential(1)     50       0.933       0.928
+         Exponential(1)    100       0.936       0.931
+         t(3)               10       0.953       0.889
+         t(3)               25       0.958       0.929
+         t(3)               50       0.953       0.934
+         t(3)              100       0.957       0.942
+         Normal(0,1)        10       0.948       0.906
+         Normal(0,1)        25       0.952       0.935
+         Normal(0,1)        50       0.946       0.939
+         Normal(0,1)       100       0.951       0.947
+
+      **Results**: The t-interval undercovers only for the skewed Exponential population (0.897 at :math:`n = 10`, 0.926 at :math:`n = 25`, and still about 0.93 to 0.94 at :math:`n = 50` and 100). For t(3) it slightly *over*-covers (0.953 to 0.958), and for Normal data it is on target. The percentile bootstrap does not rescue the small samples: at :math:`n = 10` it covers 0.860 (Exponential), 0.889 (t(3)) and 0.906 (Normal), below the t-interval every time, because it uses neither a t critical value nor the :math:`n-1` variance correction. By :math:`n = 100` the two methods are within one or two percentage points of each other. For the mean, then, the plain percentile interval is no improvement on the t-interval; the bootstrap earns its keep with better interval constructions (:ref:`Section 4.7 <ch4_7-bootstrap-confidence-intervals>`) and with statistics that have no simple standard-error formula.

@@ -4,7 +4,7 @@
 Section 4.4: The Parametric Bootstrap
 =====================================
 
-The nonparametric bootstrap of :ref:`ch4_3-nonparametric-bootstrap` treats the empirical distribution :math:`\hat{F}_n` as a proxy for the unknown population :math:`F`. This approach requires minimal assumptions but ignores any structural knowledge about :math:`F`. When a credible parametric model is available, we can do better: the **parametric bootstrap** simulates from a fitted parametric distribution :math:`F_{\hat{\theta}}`, potentially achieving greater efficiency and better finite-sample performance.
+The nonparametric bootstrap of :ref:`ch4_3-nonparametric-bootstrap` treats the empirical distribution :math:`\hat{F}_n` as a proxy for the unknown population :math:`F`. This approach requires minimal assumptions but ignores any structural knowledge about :math:`F`. When a credible parametric model is available, we can do better: the **parametric bootstrap** simulates from a fitted parametric distribution :math:`F_{\hat{\theta}}`, potentially achieving more stable standard errors and quantiles and better finite-sample performance.
 
 This section develops the parametric bootstrap as a natural extension of the plug-in principle, explores its theoretical advantages and failure modes, and provides practical guidance for choosing between parametric and nonparametric approaches.
 
@@ -14,7 +14,7 @@ This section develops the parametric bootstrap as a natural extension of the plu
    • **Understand**: The parametric bootstrap principle and its relationship to the plug-in estimator
    • **Develop**: Algorithms for location-scale families, regression, and GLMs
    • **Implement**: Efficient Python code for parametric bootstrap inference
-   • **Evaluate**: Model diagnostics and the efficiency-robustness tradeoff
+   • **Evaluate**: Model diagnostics and the tradeoff between stability and robustness
 
 
 The Parametric Bootstrap Principle
@@ -61,13 +61,13 @@ Let :math:`X_1, \ldots, X_n \stackrel{iid}{\sim} F_{\theta_0}` where :math:`\the
 
 where :math:`\hat{\theta}^*_n = T(X_1^*, \ldots, X_n^*)` with :math:`X_i^* \stackrel{iid}{\sim} F_{\hat{\theta}_n}`.
 
-**Consistency**: Under regularity conditions (continuous :math:`F_\theta`, consistent :math:`\hat{\theta}_n`, smooth :math:`T`), the parametric bootstrap is consistent:
+**Consistency**: Under regularity conditions (continuous :math:`F_\theta`, consistent :math:`\hat{\theta}_n`, smooth :math:`T`), the parametric bootstrap is consistent for the distribution of the estimation error:
 
 .. math::
 
-   \sup_t \left| G^*_{\hat{\theta}_n}(t) - G_{\theta_0}(t) \right| \xrightarrow{P} 0
+   \sup_t \left| P_{\hat{\theta}_n}\left(\sqrt{n}(\hat{\theta}^*_n - \hat{\theta}_n) \leq t \mid \hat{\theta}_n\right) - P_{\theta_0}\left(\sqrt{n}(\hat{\theta}_n - \theta_0) \leq t\right) \right| \xrightarrow{P} 0
 
-where :math:`G_{\theta_0}` is the true sampling distribution of :math:`\hat{\theta}_n`.
+The comparison is between centered quantities. The bootstrap distribution :math:`G^*_{\hat{\theta}_n}` is centered near :math:`\hat{\theta}_n`, while the true sampling distribution of :math:`\hat{\theta}_n` is centered near :math:`\theta_0`; the bootstrap estimates the shape and spread of the error :math:`\hat{\theta}_n - \theta_0`, not its location.
 
 **Higher-order accuracy**: For studentized statistics :math:`Z^* = \sqrt{n}(\hat{\theta}^* - \hat{\theta}_n)/\hat{\sigma}^*`, studentization combined with bootstrap calibration can achieve **second-order accuracy** under standard regularity conditions (smooth parametric models, asymptotically pivotal statistics):
 
@@ -81,13 +81,13 @@ compared to :math:`O_P(n^{-1/2})` for unstudentized percentile methods, which ar
 Why Use Parametric Bootstrap?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Efficiency when the model is correct**: If :math:`F_{\hat{\theta}_n}` is close to :math:`F_{\theta_0}`, the parametric bootstrap produces tighter confidence intervals than the nonparametric bootstrap.
+**Stability when the model is correct**: If :math:`F_{\hat{\theta}_n}` is close to :math:`F_{\theta_0}`, the parametric bootstrap distribution is smooth, and its standard error and quantile estimates vary less from sample to sample than those of the nonparametric bootstrap. The difference is largest for non-smooth statistics such as the median or extreme quantiles: at :math:`n = 25` under normality, the parametric bootstrap SE of the median is about half as variable. For smooth statistics such as the mean, both bootstraps estimate the same sampling distribution and give intervals of essentially the same width; the parametric intervals are not narrower.
 
 **Better finite-sample behavior**: With small samples (:math:`n < 50`), the empirical distribution :math:`\hat{F}_n` is a crude approximation to :math:`F`. A well-chosen parametric model can capture population features (tails, smoothness) that :math:`\hat{F}_n` misses.
 
 **Natural for model-based inference**: When the analysis already assumes a parametric model (regression, GLM, survival analysis), parametric bootstrap maintains consistency between model fitting and uncertainty quantification.
 
-**Handles boundary constraints**: Parametric models naturally respect parameter constraints (e.g., variances are positive, probabilities are in :math:`[0,1]`), while nonparametric bootstrap may produce invalid resamples.
+**Respects the model's constraints**: Samples simulated from a fitted model automatically obey its support and its parameter constraints (e.g., variances are positive, probabilities are in :math:`[0,1]`). When the support itself depends on the parameter, as for Uniform[0, :math:`\theta`], the parametric bootstrap reproduces the estimator's distribution where the nonparametric bootstrap cannot (see *Nonregular Problems* below).
 
 .. admonition:: Parametric Bootstrap vs. Parametric Monte Carlo
    :class: note
@@ -101,11 +101,11 @@ Why Use Parametric Bootstrap?
    This distinction explains why model misspecification is fatal for parametric bootstrap: we're using :math:`\hat{\theta}` as a proxy for :math:`\theta_0`, and if the model family is wrong, this proxy breaks down.
 
 .. figure:: https://pqyjaywwccbnqpwgeiuv.supabase.co/storage/v1/object/public/STAT%20418%20Images/assets/PartII/Chapter4/ch4_4_fig03_efficiency_comparison.png
-   :alt: Efficiency comparison between parametric and nonparametric bootstrap
+   :alt: Four panels comparing parametric and nonparametric bootstrap for Normal data. Panel a: box plots of percentile interval widths for the mean at five sample sizes, nearly identical for the two methods. Panel b: coverage for the mean near 95 percent for both. Panel c: box plots of the bootstrap standard error of the median at n equal to 25, with the parametric values clustered about twice as tightly around the true value. Panel d: a text summary
    :align: center
    :width: 95%
 
-   **Figure 4.4.3**: Efficiency comparison when the parametric model is correct. (a) CI widths across sample sizes---parametric produces narrower intervals, especially for small n. (b) Coverage rates near nominal 95%. (c) Efficiency ratio shows parametric gains are largest for small samples.
+   **Figure 4.4.3**: Parametric versus nonparametric bootstrap when the parametric model is correct (Normal data). (a) Percentile CI widths for the mean are essentially equal at every sample size. The parametric intervals are slightly *wider* (the median width ratio is printed above each pair), because :math:`\hat{\sigma} = s` divides by :math:`n-1` while :math:`\hat{F}_n` has variance :math:`(n-1)s^2/n`. (b) Coverage for the mean at :math:`n = 30` is near the nominal 95% for both. (c) Where a correct model helps: the bootstrap SE of the sample *median* at :math:`n = 25` varies about half as much from sample to sample under the parametric bootstrap. (d) Summary.
 
 
 The Algorithm: General Form
@@ -293,6 +293,8 @@ The parametric bootstrap requires consistent estimators. Common choices:
 - Rate: :math:`\hat{\lambda} = 1/\bar{X}` (MLE for exponential)
 - Shape and rate: Method of moments or MLE for gamma
 
+Whatever estimators are chosen, the *same* ones must be applied to every bootstrap sample (step 3c of the algorithm). If the data are summarized by a median and each replicate by a mean, the replicates describe a different estimator and their spread is not the standard error of the reported estimate. The function below builds this in: one ``fit`` function is used for the data and for every replicate. (For the :math:`t` family each replicate needs a numerical fit, so that branch takes a few seconds per 500 replicates.)
+
 .. code-block:: python
 
    import numpy as np
@@ -302,7 +304,7 @@ The parametric bootstrap requires consistent estimators. Common choices:
    def bootstrap_location_scale(data, distribution='normal', B=2000, seed=None):
        """
        Parametric bootstrap for location-scale families.
-       
+
        Parameters
        ----------
        data : array_like
@@ -313,7 +315,7 @@ The parametric bootstrap requires consistent estimators. Common choices:
            Number of bootstrap replicates.
        seed : int, optional
            Random seed.
-           
+
        Returns
        -------
        dict with bootstrap results.
@@ -321,36 +323,46 @@ The parametric bootstrap requires consistent estimators. Common choices:
        rng = np.random.default_rng(seed)
        data = np.asarray(data)
        n = len(data)
-       
-       # Fit distribution
-       if distribution == 'normal':
-           mu_hat, sigma_hat = data.mean(), data.std(ddof=1)
-           rvs = lambda size: rng.normal(mu_hat, sigma_hat, size)
-       elif distribution == 't':
-           # Fit t-distribution via MLE
-           df, loc, scale = stats.t.fit(data)
-           mu_hat, sigma_hat = loc, scale
-           rvs = lambda size: stats.t.rvs(df, loc=loc, scale=scale, 
-                                          size=size, random_state=rng)
-       elif distribution == 'laplace':
-           mu_hat = np.median(data)  # MLE for location
-           sigma_hat = np.mean(np.abs(data - mu_hat))  # MLE for scale
-           rvs = lambda size: rng.laplace(mu_hat, sigma_hat, size)
-       elif distribution == 'logistic':
-           mu_hat, sigma_hat = data.mean(), data.std() * np.sqrt(3) / np.pi
-           rvs = lambda size: rng.logistic(mu_hat, sigma_hat, size)
-       else:
+
+       if distribution not in ('normal', 't', 'laplace', 'logistic'):
            raise ValueError(f"Unknown distribution: {distribution}")
-       
-       # Bootstrap
+
+       # For the t family the degrees of freedom are estimated once, from the
+       # data, and then held fixed in every replicate.
+       df = stats.t.fit(data)[0] if distribution == 't' else None
+
+       def fit(d):
+           """Location and scale estimates. The SAME estimator is applied to the
+           data and to every bootstrap sample, so that the replicates describe
+           the estimates that were actually reported."""
+           if distribution == 'normal':
+               return d.mean(), d.std(ddof=1)
+           if distribution == 't':
+               _, loc, scale = stats.t.fit(d, fdf=df)        # MLE given df
+               return loc, scale
+           if distribution == 'laplace':
+               m = np.median(d)                              # MLE for location
+               return m, np.mean(np.abs(d - m))              # MLE for scale
+           return d.mean(), d.std() * np.sqrt(3) / np.pi     # logistic: moments
+
+       mu_hat, sigma_hat = fit(data)
+
+       def simulate():
+           if distribution == 'normal':
+               return rng.normal(mu_hat, sigma_hat, n)
+           if distribution == 't':
+               return mu_hat + sigma_hat * rng.standard_t(df, n)
+           if distribution == 'laplace':
+               return rng.laplace(mu_hat, sigma_hat, n)
+           return rng.logistic(mu_hat, sigma_hat, n)
+
+       # Bootstrap: simulate from the fitted model, then re-estimate with fit()
        mu_star = np.empty(B)
        sigma_star = np.empty(B)
-       
+
        for b in range(B):
-           data_star = rvs(n)
-           mu_star[b] = data_star.mean()
-           sigma_star[b] = data_star.std(ddof=1)
-       
+           mu_star[b], sigma_star[b] = fit(simulate())
+
        return {
            'mu_hat': mu_hat,
            'sigma_hat': sigma_hat,
@@ -393,7 +405,7 @@ For the linear model :math:`Y = X\beta + \varepsilon` with :math:`\varepsilon \s
 
 - Produces smooth bootstrap distributions
 - Respects the assumed error structure
-- Can be more efficient when normality holds
+- Can be more stable (less sample-to-sample variation in the bootstrap SE and quantiles) when normality holds
 - Fails if errors are non-normal
 
 .. admonition:: Scope: Conditional Inference
@@ -564,13 +576,14 @@ For GLMs, the parametric bootstrap simulates from the fitted conditional distrib
    def parametric_bootstrap_glm(X, y, family, B=2000, seed=None, n_trials=None):
        """
        Parametric bootstrap for GLMs.
-       
+
        Parameters
        ----------
        X : ndarray
            Design matrix (include intercept).
        y : ndarray
-           Response.
+           Response. For the Binomial family: 0/1 outcomes, or the number of
+           successes in each row when n_trials is given.
        family : statsmodels family
            GLM family (e.g., sm.families.Poisson()).
        B : int
@@ -578,62 +591,78 @@ For GLMs, the parametric bootstrap simulates from the fitted conditional distrib
        seed : int
            Random seed.
        n_trials : ndarray, optional
-           Number of trials for Binomial family. Required if y contains 
+           Number of trials for Binomial family. Required if y contains
            counts > 1. If None and family is Binomial, assumes Bernoulli (n=1).
-           
+
        Returns
        -------
        beta_star : ndarray, shape (B, p)
-           Bootstrap coefficients.
+           Bootstrap coefficients (a row of NaN where a refit failed).
        model : fitted GLM
            Original fitted model.
        """
        rng = np.random.default_rng(seed)
-       
-       # Fit original model
-       model = sm.GLM(y, X, family=family).fit()
-       beta_hat = model.params
-       mu_hat = model.mu  # Fitted means
-       
-       p = len(beta_hat)
-       beta_star = np.empty((B, p))
-       
+       y = np.asarray(y)
+
        # Check family type using class name (more robust than isinstance)
        family_name = family.__class__.__name__
-       
+
+       if family_name == 'Binomial':
+           if n_trials is None:
+               # Check if data looks like Bernoulli
+               if np.all((y == 0) | (y == 1)):
+                   n_trials = np.ones(len(y), dtype=int)
+               else:
+                   raise ValueError(
+                       "n_trials required for Binomial with count data. "
+                       "If y is binary (0/1), this is inferred automatically."
+                   )
+           n_trials = np.asarray(n_trials).astype(int)
+
+       def response(counts):
+           # statsmodels reads a single Binomial column as proportions in [0, 1].
+           # Success counts must be passed as two columns (successes, failures);
+           # a single column of counts gives a divergent fit and no error.
+           if family_name == 'Binomial':
+               return np.column_stack([counts, n_trials - counts])
+           return counts
+
+       # Fit original model
+       model = sm.GLM(response(y), X, family=family).fit()
+       beta_hat = model.params
+       mu_hat = model.mu  # Fitted means (success probabilities for Binomial)
+
+       p = len(beta_hat)
+       beta_star = np.full((B, p), np.nan)
+       n_failed = 0
+
        for b in range(B):
            # Generate from fitted distribution
            if family_name == 'Poisson':
                y_star = rng.poisson(mu_hat)
-               
+
            elif family_name == 'Binomial':
-               if n_trials is None:
-                   # Check if data looks like Bernoulli
-                   if np.all((y == 0) | (y == 1)):
-                       n_trials = np.ones_like(y, dtype=int)
-                   else:
-                       raise ValueError(
-                           "n_trials required for Binomial with count data. "
-                           "If y is binary (0/1), this is inferred automatically."
-                       )
-               y_star = rng.binomial(n_trials.astype(int), mu_hat)
-               
+               y_star = rng.binomial(n_trials, mu_hat)
+
            elif family_name == 'Gamma':
                # Gamma with shape from dispersion
                phi = model.scale
                shape = 1 / phi
                y_star = rng.gamma(shape, mu_hat / shape)
-               
+
            else:
                raise NotImplementedError(f"Family {family_name} not implemented")
-           
+
            # Refit
            try:
-               model_star = sm.GLM(y_star, X, family=family).fit(disp=0)
+               model_star = sm.GLM(response(y_star), X, family=family).fit(disp=0)
                beta_star[b] = model_star.params
            except Exception:
-               beta_star[b] = np.nan
-       
+               n_failed += 1
+
+       if n_failed:
+           print(f"Warning: {n_failed} of {B} refits failed; those rows are NaN")
+
        return beta_star, model
 
 .. figure:: https://pqyjaywwccbnqpwgeiuv.supabase.co/storage/v1/object/public/STAT%20418%20Images/assets/PartII/Chapter4/ch4_4_fig05_regression_parametric.png
@@ -952,40 +981,55 @@ which misrepresents the right tail that determines :math:`p`.
    whereas the nonparametric bootstrap is typically much closer to nominal.
 
 
-Boundary Parameters
-~~~~~~~~~~~~~~~~~~~
+Nonregular Problems: Boundaries and Parameter-Dependent Support
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Boundary and near boundary settings are **nonregular**: the estimator’s sampling distribution can be highly asymmetric, and the usual bootstrap logic can break. In these cases, the parametric bootstrap can fail, and the **standard nonparametric bootstrap can fail as well** when the statistic is constrained by the sample support.
+Some settings are **nonregular**: the estimator's sampling distribution is not approximately normal, and the usual bootstrap logic needs care. Two cases that are often lumped together behave quite differently.
 
-- **Uniform[0, \(\theta\)] (endpoint / maximum)**:
-  If :math:`\hat{\theta} = X_{(n)}` (the sample maximum), then a parametric bootstrap that simulates
-  :math:`X^* \sim \mathrm{Unif}(0,\hat{\theta})` produces :math:`\hat{\theta}^*=\max(X^*) \le \hat{\theta}` always.
-  This truncation makes it impossible to represent **upward uncertainty** in :math:`\theta`.
-  The same structural problem occurs for the **standard nonparametric bootstrap**, since resampling from :math:`\hat F_n`
-  cannot generate observations exceeding :math:`X_{(n)}`.
+- **Uniform[0,** :math:`\theta` **] (support depends on the parameter)**:
+  Here :math:`\hat{\theta} = X_{(n)}` (the sample maximum) is not asymptotically normal: :math:`n(\theta - \hat{\theta})/\theta \xrightarrow{d} \mathrm{Exp}(1)`.
+  The parametric bootstrap handles this case well. Simulating :math:`X^* \sim \mathrm{Unif}(0,\hat{\theta})` gives
+  :math:`\hat{\theta}^*/\hat{\theta} \sim \mathrm{Beta}(n,1)`, which is exactly the distribution of :math:`\hat{\theta}/\theta`.
+  The fact that :math:`\hat{\theta}^*=\max(X^*) \le \hat{\theta}` always is not a defect: it mirrors :math:`\hat{\theta} \le \theta`.
+  What matters is which interval is built from the replicates:
 
-- **Variance near 0 (degenerate scale estimate)**:
-  If the sample variance is extremely small, a parametric bootstrap from :math:`N(\hat{\mu},\hat{\sigma}^2)` with tiny
-  :math:`\hat{\sigma}` yields nearly degenerate bootstrap samples and misleadingly small standard errors.
+  - The **percentile interval fails completely**. Its upper limit is at most :math:`\hat{\theta}`, which is below :math:`\theta`, so its coverage is 0.
+  - The **basic interval** :math:`[2\hat{\theta} - q^*_{1-\alpha/2},\; 2\hat{\theta} - q^*_{\alpha/2}]` reflects the replicates through :math:`\hat{\theta}`, extends above it, and has coverage close to :math:`1-\alpha` (about 0.94 at :math:`n = 30` for a nominal 0.95).
+  - The **ratio interval** :math:`[\hat{\theta}/(1-\alpha/2)^{1/n},\; \hat{\theta}/(\alpha/2)^{1/n}]`, which uses the root :math:`\hat{\theta}^*/\hat{\theta}`, is exact.
+
+  The **standard nonparametric bootstrap** fails here for a different reason. A resample contains the sample maximum with probability
+  :math:`1-(1-1/n)^n \to 1-e^{-1} \approx 0.632`, so the bootstrap distribution of :math:`n(\hat{\theta}-\hat{\theta}^*)` has a point mass at 0
+  while the true limit is continuous. No choice of interval repairs that.
+
+- **True parameter on the boundary of the parameter space**:
+  Suppose :math:`X_i \sim N(\mu, 1)` with the constraint :math:`\mu \ge 0`, so that :math:`\hat{\mu} = \max(\bar{X}, 0)`, and suppose the truth is :math:`\mu = 0`.
+  Then :math:`\sqrt{n}\,\hat{\mu}` is distributed as :math:`\max(Z, 0)` with :math:`Z \sim N(0,1)`: half its probability sits exactly at 0.
+  A parametric bootstrap from :math:`N(\hat{\mu}, 1)` does not reproduce this. When :math:`\sqrt{n}\,\hat{\mu} = c > 0`, the bootstrap root
+  :math:`\sqrt{n}(\hat{\mu}^* - \hat{\mu})` is distributed as :math:`\max(Z^*, -c)`, which puts probability :math:`\Phi(-c)` at the negative value :math:`-c`,
+  where the true distribution of :math:`\sqrt{n}(\hat{\mu} - \mu)` has none. Here the parametric bootstrap is inconsistent (Andrews, 2000, *Econometrica* 68),
+  and the same happens for a variance component whose true value is 0.
 
 **Remedies** (choose based on context):
 
+- **Root-based intervals**: for the Uniform endpoint, build the interval from a root of the parametric bootstrap (the basic or ratio interval above), never from its percentiles.
 - **Exact finite-sample theory when available**: for Uniform endpoints, order-statistic results yield exact tail probabilities and CIs.
-- **Bias-corrected or alternative estimators**: for Uniform[0, \(\theta\)],
+- **Bias-corrected or alternative estimators**: for Uniform[0, :math:`\theta`],
   :math:`\hat{\theta}_{bc}=\frac{n+1}{n}X_{(n)}` removes the downward bias in :math:`X_{(n)}`.
-- **Subsampling / m-out-of-n bootstrap**: resample :math:`m<n` observations (with or without replacement) to obtain a distributional
-  approximation that is often more stable in nonregular settings.
+- **Subsampling / m-out-of-n bootstrap**: draw :math:`m<n` observations (the m-out-of-n bootstrap draws with replacement, subsampling without).
+  Both need :math:`m \to \infty` with :math:`m/n \to 0`, and the root must be rescaled with :math:`m` in place of :math:`n`,
+  for example :math:`m(\hat{\theta} - \hat{\theta}^*_m)` for the Uniform endpoint.
 - **Reparameterization**: when possible, transform to an unconstrained scale to avoid boundary artifacts.
 
 .. figure:: https://pqyjaywwccbnqpwgeiuv.supabase.co/storage/v1/object/public/STAT%20418%20Images/assets/PartII/Chapter4/ch4_4_fig06_boundary_failure.png
-   :alt: Boundary parameter failure showing bootstrap truncation at the sample maximum
+   :alt: Four panels on the Uniform endpoint. Panel a: histogram of 30 uniform observations with the sample maximum just below the true endpoint 10. Panel b: the parametric bootstrap distribution of the maximum has the same shape as the true sampling distribution, shifted left to end at the sample maximum. Panel c: three 95 percent intervals drawn as horizontal bars; the percentile interval ends at the sample maximum and misses the true endpoint, the basic and ratio intervals extend above it and contain the true endpoint. Panel d: a text summary
    :align: center
    :width: 95%
 
-   **Figure 4.4.6**: Boundary parameter failure for Uniform[0, :math:`\theta`]. (a) The MLE :math:`\hat{\theta}=X_{(n)}` typically
-   underestimates the true endpoint. (b) Parametric bootstrap from :math:`\mathrm{Unif}(0,\hat{\theta})` is truncated at
-   :math:`\hat{\theta}` (and the standard nonparametric bootstrap is similarly truncated), so upward uncertainty cannot be represented.
-   (c) The resulting bootstrap standard error and percentile CI upper bound are biased downward relative to the true sampling behavior.
+   **Figure 4.4.6**: The Uniform[0, :math:`\theta`] endpoint. (a) The MLE :math:`\hat{\theta}=X_{(n)}` always falls below the true endpoint.
+   (b) The parametric bootstrap distribution of :math:`\hat{\theta}^*` from :math:`\mathrm{Unif}(0,\hat{\theta})` has the same shape as the true
+   sampling distribution of :math:`\hat{\theta}`, shifted from :math:`\theta` to :math:`\hat{\theta}`: the bound :math:`\hat{\theta}^* \le \hat{\theta}` mirrors :math:`\hat{\theta} \le \theta`.
+   (c) Three 95% intervals from the same replicates. The percentile interval ends at :math:`\hat{\theta}` and misses :math:`\theta`;
+   the basic and ratio intervals extend above :math:`\hat{\theta}` and contain it. (d) Summary.
 
 
 Heavy-Tailed Distributions
@@ -1004,7 +1048,7 @@ Robust statistics are typically safer under heavy tails. Medians, trimmed means,
 Parametric vs. Nonparametric: A Decision Framework
 --------------------------------------------------
 
-Choosing between parametric and nonparametric bootstrap involves balancing **efficiency** against **robustness**.
+Choosing between parametric and nonparametric bootstrap involves balancing **stability** against **robustness**.
 
 .. list-table:: Parametric vs. Nonparametric Bootstrap
    :header-rows: 1
@@ -1017,10 +1061,10 @@ Choosing between parametric and nonparametric bootstrap involves balancing **eff
      - Data follow a specified family :math:`\{F_\theta\}` (after fitting :math:`\hat\theta`)
      - Uses :math:`\hat F_n`; fewer distributional assumptions
    * - When it shines
-     - Often more efficient when the model is credible, especially for small :math:`n`
+     - More stable SEs and quantiles when the model is credible, especially for small :math:`n` and non-smooth statistics
      - Generally more robust to distributional misspecification
    * - Small samples (:math:`n \lesssim 30`)
-     - Can give tighter, more stable inference if the model is correct
+     - Can give smoother, more stable inference if the model is correct (interval widths are similar)
      - Can be noisier (discrete resampling, higher Monte Carlo variability), but often still reasonable
    * - Model misspecification
      - Can fail badly (bias, undercoverage, misleading SEs)
@@ -1029,8 +1073,8 @@ Choosing between parametric and nonparametric bootstrap involves balancing **eff
      - Often straightforward (simulate from fitted model, recompute statistic)
      - Often straightforward (resample data, recompute statistic)
    * - Support constraints / boundaries
-     - Can fail for boundary MLEs (e.g., :math:`\hat\theta = X_{(n)}`); may require special remedies
-     - Can also fail or be conservative for extreme order statistics; may require m-out-of-n / subsampling
+     - Fails when the true parameter is on the boundary of :math:`\Theta` (e.g., :math:`\mu \ge 0` at :math:`\mu = 0`). For parameter-dependent support such as :math:`\hat\theta = X_{(n)}`, use root-based intervals, not percentiles
+     - Fails for extreme order statistics (a point mass at the sample extreme); may require m-out-of-n / subsampling
    * - Computational cost
      - Usually :math:`O(Bn)` plus model fitting if refit each replicate
      - Usually :math:`O(Bn)` plus any refitting inside each replicate
@@ -1048,9 +1092,9 @@ Decision Flowchart
    - Clear departures (skewness, multimodality, heavy tails, truncation) → Prefer **nonparametric** or revise the model.
    - Diagnostics look reasonable → Continue.
 
-3. **Is the sample size small (:math:`n \lesssim 30`)?**
+3. **Is the sample size small** (:math:`n \lesssim 30`)\ **?**
 
-   - Yes and model credible → **Parametric** often improves efficiency and stability.
+   - Yes and model credible → **Parametric** often improves stability.
    - Yes and model uncertain → Prefer **nonparametric**, and treat parametric as a sensitivity check only.
 
 4. **Is the target sensitive to tails or support (extremes, thresholds, quantiles)?**
@@ -1065,7 +1109,7 @@ Decision Flowchart
    :align: center
    :width: 95%
 
-   **Figure 4.4.8**: Decision framework for choosing between parametric and nonparametric bootstrap. Parametric bootstrap trades robustness for efficiency. A practical default is to start with nonparametric and use parametric only when the model is credible and diagnostics support it.
+   **Figure 4.4.8**: Decision framework for choosing between parametric and nonparametric bootstrap. Parametric bootstrap trades robustness for stability. A practical default is to start with nonparametric and use parametric only when the model is credible and diagnostics support it.
 
 .. admonition:: Practical Recommendation
    :class: tip
@@ -1076,7 +1120,7 @@ Decision Flowchart
 
    1. You have a well-justified parametric family for :math:`F`
    2. Diagnostics do not show clear shape or tail conflicts
-   3. :math:`n` is small and efficiency matters
+   3. :math:`n` is small, so the extra stability matters
 
    Use **special remedies** near boundaries or extremes (for either method):
 
@@ -1141,7 +1185,7 @@ A parametric bootstrap analysis should report:
 Bringing It All Together
 ------------------------
 
-The parametric bootstrap is a powerful tool when model assumptions are credible. It offers improved efficiency and finite-sample performance compared to nonparametric approaches, particularly for small samples and well-understood parametric families. The key tradeoff is robustness: parametric bootstrap can fail badly under model misspecification.
+The parametric bootstrap is a powerful tool when model assumptions are credible. It offers smoother, more stable estimates of standard errors and quantiles than nonparametric approaches, particularly for small samples, non-smooth statistics and well-understood parametric families. It does not offer narrower intervals: for smooth statistics the two bootstraps give intervals of essentially the same width. The key tradeoff is robustness: parametric bootstrap can fail badly under model misspecification.
 
 The decision between parametric and nonparametric bootstrap should be guided by:
 
@@ -1237,7 +1281,7 @@ Chapter 4.4 Exercises: Parametric Bootstrap Mastery
 .. admonition:: Exercise 4.4.2: Location-Scale Bootstrap with Heavy Tails
    :class: exercise
 
-   **Background**: When data come from a heavy-tailed distribution, fitting a Normal model underestimates tail variability. This exercise explores the consequences for bootstrap SE estimation.
+   **Background**: When data come from a heavy-tailed distribution, a Normal model gets the tails wrong. This exercise finds out which bootstrap standard errors that mistake damages, and which it leaves intact.
 
    **Tasks**:
 
@@ -1247,7 +1291,9 @@ Chapter 4.4 Exercises: Parametric Bootstrap Mastery
 
    c) Create Q-Q plots of the data against both the Normal and :math:`t` fits. Which fit captures the tails better? Run the Shapiro-Wilk test and interpret it in light of the Q-Q plots.
 
-   d) Why does the Normal-based parametric bootstrap *underestimate* the SE for the mean when data are heavy-tailed? Connect your answer to the variance formula :math:`\text{Var}(X) = \sigma^2 \cdot \nu/(\nu - 2)` for the :math:`t`-distribution.
+   d) The Normal fit sets :math:`\hat{\sigma} = s`, and :math:`s` estimates :math:`\text{SD}(X) = \sigma\sqrt{\nu/(\nu - 2)}` for the :math:`t`-distribution. Use this to explain why the Normal-based bootstrap SE of the *mean* is approximately :math:`s/\sqrt{n}`, and why it is a consistent estimate even though the Normal shape is wrong. Why is the :math:`t`-based SE, :math:`\hat{\sigma}_t\sqrt{\hat{\nu}/(\hat{\nu}-2)}/\sqrt{n}`, noisier when :math:`\hat{\nu}` is estimated from 60 observations?
+
+   e) Now bootstrap the sample standard deviation :math:`s` under the Normal fit, and compare its bootstrap SE with the true SE of :math:`s` (simulate 20,000 samples from the true model). What does the Normal model miss here?
 
    **Hint**: Use ``scipy.stats.t.fit(x)`` to estimate degrees of freedom, location, and scale simultaneously.
 
@@ -1284,6 +1330,7 @@ Chapter 4.4 Exercises: Parametric Bootstrap Mastery
       print(f"Normal SE: {se_normal:.4f}, t-based SE: {se_t:.4f}, "
             f"Nonparametric SE: {se_np:.4f}")
       print(f"Fitted df: {df_hat:.1f}")
+      print(f"s/sqrt(n): {sigma_hat/np.sqrt(n):.4f}, true SE: {2*np.sqrt(5/3)/np.sqrt(n):.4f}")
 
       # (c) Q-Q plots
       fig, axes = plt.subplots(1, 2, figsize=(10, 4))
@@ -1293,13 +1340,31 @@ Chapter 4.4 Exercises: Parametric Bootstrap Mastery
       axes[1].set_title(f"Q-Q: t(df={df_hat:.1f}) fit")
       plt.tight_layout()
       plt.show()
+      print(f"Shapiro-Wilk p-value: {stats.shapiro(x).pvalue:.4f}")
+
+      # (e) The sample SD: here the Normal model does mislead
+      sd_boot_norm = np.array([np.std(rng.normal(mu_hat, sigma_hat, n), ddof=1)
+                               for _ in range(B)])
+      sd_true = np.array([np.std(rng.standard_t(df=5, size=n) * 2 + 10, ddof=1)
+                          for _ in range(20000)])
+      print(f"SE of s: Normal-based bootstrap {np.std(sd_boot_norm, ddof=1):.3f}, "
+            f"true (20,000 simulated samples) {np.std(sd_true, ddof=1):.3f}")
+
+   .. code-block:: text
+
+      Normal SE: 0.3119, t-based SE: 0.3490, Nonparametric SE: 0.3117
+      Fitted df: 5.1
+      s/sqrt(n): 0.3134, true SE: 0.3333
+      Shapiro-Wilk p-value: 0.0588
+      SE of s: Normal-based bootstrap 0.224, true (20,000 simulated samples) 0.388
 
    **Key insights**:
 
-   - The Normal-based SE underestimates by :math:`\sim 10\%` compared to the :math:`t`-based SE, because the Normal model cannot generate the extreme observations that inflate the variance of the mean.
-   - The :math:`t`-fit recovers the true degrees of freedom (:math:`\hat{\nu} \approx 5`). The nonparametric SE, like the Normal-based SE, is driven by the sample variance, so in this sample both sit below the :math:`t`-based SE; the true SE, :math:`2\sqrt{\nu/(\nu-2)}/\sqrt{60} \approx 0.33`, lies between them.
-   - The Normal Q-Q plot shows systematic curvature in the tails; the :math:`t` Q-Q plot is nearly linear. The Shapiro-Wilk test may or may not reject at :math:`\alpha = 0.05` with :math:`n = 60` — visual Q-Q assessment is more informative here.
-   - For the :math:`t_\nu` distribution, :math:`\text{Var}(X) = \sigma^2 \nu / (\nu - 2)`. With :math:`\nu = 5`, this inflates the variance by a factor of :math:`5/3 \approx 1.67`. The Normal model, which assumes finite-variance tails, cannot capture this inflation.
+   - All three standard errors for the mean estimate the same quantity, :math:`\text{SD}(X)/\sqrt{n}`, whose true value is :math:`2\sqrt{5/3}/\sqrt{60} \approx 0.33`. The Normal-based SE (0.312) and the nonparametric SE (0.312) are both essentially :math:`s/\sqrt{n} = 0.313`; the :math:`t`-based SE (0.349) is about 10% larger in this sample.
+   - That 10% gap is sampling noise, not a defect of the Normal model. Over repeated samples of this size the Normal-based SE falls below the :math:`t`-based SE less than half the time, and it is the more accurate of the two (root-mean-square error about 0.05 against 0.11). The :math:`t`-based SE depends on :math:`\hat{\nu}`, which 60 observations determine poorly: here :math:`\hat{\nu} \approx 5` by luck, but across samples it ranges from about 3 to effectively infinite.
+   - The Normal Q-Q plot shows systematic curvature in the tails; the :math:`t` Q-Q plot is nearly linear. The Shapiro-Wilk test does not reject at :math:`\alpha = 0.05` here (:math:`p = 0.059`) even though the data are heavy-tailed, so the visual Q-Q assessment is more informative.
+   - **(d)** For the :math:`t_\nu` distribution, :math:`\text{Var}(X) = \sigma^2 \nu / (\nu - 2)`. With :math:`\nu = 5`, this is :math:`5/3 \approx 1.67` times :math:`\sigma^2`. The Normal fit does not miss this inflation: it sets :math:`\hat{\sigma} = s`, and :math:`s` estimates :math:`\text{SD}(X)` directly. Since :math:`\text{Var}(\bar{X}) = \text{Var}(X)/n` whatever the shape of the distribution, the Normal-based bootstrap SE of the mean is consistent.
+   - **(e)** The Normal model's tail error does matter for statistics that depend on the tails. The true SE of :math:`s` is about 0.39, while the Normal-based bootstrap reports 0.22, an underestimate of more than 40%. The SE of :math:`s` depends on the fourth moment, and the Normal model assumes a kurtosis of 3 where :math:`t_5` has 9.
 
 
 .. admonition:: Exercise 4.4.3: Parametric Bootstrap for Linear Regression
@@ -1626,7 +1691,7 @@ Chapter 4.4 Exercises: Parametric Bootstrap Mastery
    - The KS test passes (:math:`p \approx 0.96`) and the Q-Q plot shows a good fit, confirming the Gamma model is adequate.
    - For the mean, parametric and nonparametric SEs are nearly identical — the mean is a smooth functional that is insensitive to model choice.
    - For :math:`P(X > 10)`, the parametric SE can be slightly smaller because the Gamma model smoothly interpolates the tail rather than relying on the sparse empirical tail. This is where parametric assumptions provide the most leverage.
-   - The parametric CI for the mean is slightly narrower, and the two tail-probability CIs have essentially the same width — consistent with the modest efficiency gain from a correctly specified model. Since the diagnostics confirm the Gamma model fits well, the parametric bootstrap is recommended for this dataset.
+   - The parametric CI for the mean is slightly narrower, and the two tail-probability CIs have essentially the same width — small differences of the size expected when the same statistics are bootstrapped two ways under a model that fits. Since the diagnostics confirm the Gamma model fits well, the parametric bootstrap is recommended for this dataset.
 
 
 .. admonition:: Key Takeaways 📝
@@ -1634,9 +1699,9 @@ Chapter 4.4 Exercises: Parametric Bootstrap Mastery
 
    1. **Core concept**: Parametric bootstrap simulates from a fitted parametric model :math:`F_{\hat{\theta}}` rather than resampling from the empirical distribution :math:`\hat{F}_n`.
    
-   2. **Efficiency-robustness tradeoff**: Parametric bootstrap is more efficient when the model is correct, but fails under misspecification; nonparametric bootstrap is robust but less efficient.
+   2. **Stability-robustness tradeoff**: When the model is correct, the parametric bootstrap gives smoother and more stable estimates of standard errors and quantiles (not narrower intervals: for smooth statistics the widths are essentially equal), but it fails under misspecification; the nonparametric bootstrap is robust but noisier.
    
-   3. **When to use parametric**: Small samples with credible models, well-established parametric families, when efficiency matters, or when nonparametric methods encounter boundary issues.
+   3. **When to use parametric**: Small samples with credible models, well-established parametric families, when stable SEs and quantiles matter, or when the nonparametric bootstrap breaks down for extreme order statistics.
    
    4. **Critical requirement**: Always validate model assumptions through diagnostic plots and, when possible, compare to nonparametric results.
    

@@ -95,25 +95,30 @@ where :math:`\theta_q` denotes the :math:`q`-th quantile of the posterior distri
    print(f"95% ETI: ({lo:.4f}, {hi:.4f})")
    print(f"Posterior mean: {posterior.mean():.4f}")
 
-For MCMC samples or grid-based posteriors — where the posterior is represented as a weighted sample array rather than a named distribution — the equal-tailed interval is computed from the quantiles of the sample:
+For MCMC samples, the equal-tailed interval is computed from the quantiles of the sample. A grid-based posterior is different: it is a set of grid values *with weights*, and its quantiles must be read from the cumulative weights, not from the grid values themselves. The function below handles both cases; for a grid, pass its weights through ``weights``:
 
 .. code-block:: python
 
    import numpy as np
 
    def eti_from_samples(samples: np.ndarray,
-                         level: float = 0.95) -> tuple[float, float]:
+                         level: float = 0.95,
+                         weights=None) -> tuple[float, float]:
        """
-       Equal-tailed credible interval from posterior samples or a
-       normalized grid-weight array.
+       Equal-tailed credible interval from posterior draws, or from a
+       grid posterior (grid values together with their weights).
 
        Parameters
        ----------
        samples : np.ndarray
-           1D array of posterior draws (MCMC) or grid parameter values
-           with weights interpretable as a discrete posterior.
+           1D array of posterior draws (MCMC), or the grid of parameter
+           values when ``weights`` is given.
        level : float
            Coverage probability.
+       weights : np.ndarray, optional
+           Posterior weights of the grid values (they need not sum to 1).
+           Leave as None for posterior draws. A grid passed WITHOUT its
+           weights gives quantiles of the grid points, not of the posterior.
 
        Returns
        -------
@@ -121,8 +126,43 @@ For MCMC samples or grid-based posteriors — where the posterior is represented
            (lower, upper) quantile-based interval.
        """
        alpha = 1 - level
-       return float(np.quantile(samples, alpha / 2)), \
-              float(np.quantile(samples, 1 - alpha / 2))
+       samples = np.asarray(samples, dtype=float)
+       if weights is None:
+           return float(np.quantile(samples, alpha / 2)), \
+                  float(np.quantile(samples, 1 - alpha / 2))
+
+       # Weighted quantiles: sort the grid, accumulate the weights, and find
+       # where the cumulative posterior mass crosses alpha/2 and 1 - alpha/2
+       order = np.argsort(samples)
+       values = samples[order]
+       cdf = np.cumsum(np.asarray(weights, dtype=float)[order])
+       cdf /= cdf[-1]
+       lower = values[np.searchsorted(cdf, alpha / 2)]
+       upper = values[np.searchsorted(cdf, 1 - alpha / 2)]
+       return float(lower), float(upper)
+
+Forgetting the weights does not raise an error; it returns a wrong interval:
+
+.. code-block:: python
+
+   from scipy import stats
+
+   # The same Beta(35, 3) posterior, represented on a grid as in Section 5.1
+   grid = np.linspace(0, 1, 1001)
+   weights = stats.beta(35, 3).pdf(grid)        # unnormalized is fine
+
+   lo, hi = eti_from_samples(grid, weights=weights)
+   print(f"Grid with weights:    ({lo:.3f}, {hi:.3f})")
+   lo, hi = eti_from_samples(grid)
+   print(f"Grid without weights: ({lo:.3f}, {hi:.3f})   <- quantiles of the grid points")
+   lo, hi = stats.beta(35, 3).interval(0.95)
+   print(f"Exact:                ({lo:.3f}, {hi:.3f})")
+
+.. code-block:: text
+
+   Grid with weights:    (0.818, 0.983)
+   Grid without weights: (0.025, 0.975)   <- quantiles of the grid points
+   Exact:                (0.818, 0.983)
 
 Highest Density Intervals
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -347,7 +387,7 @@ When to Use ETI vs HDI
 
 The choice between ETI and HDI matters primarily for asymmetric posteriors. The ETI is simpler to compute, has a direct quantile interpretation, and is analogous in structure to frequentist confidence intervals. The HDI :eq:`hdi-def` is always shorter (for unimodal distributions), always contains the posterior mode, and is the interval that most accurately represents "the most probable values." Neither is universally superior; the choice should be based on the purpose of the interval:
 
-- **ETI**: preferred for symmetric posteriors, for communication with frequentist audiences (the structure is familiar), and when the interval will be used for testing procedures that require tail probabilities
+- **ETI**: preferred for symmetric posteriors, for communication with frequentist audiences (the structure is familiar), and when the interval will be used for testing procedures that require tail probabilities. Because only the ETI is invariant under reparameterization (see the table below), also prefer it when the parameter will be reported on a transformed scale as well (odds, log-odds, :math:`\sigma` versus :math:`\sigma^2`)
 - **HDI**: preferred for skewed posteriors (scale parameters, bounded parameters), when interval *length* is being compared across models or studies, and when the goal is to identify the most plausible values
 
 .. flat-table:: ETI vs HDI — Comparison
@@ -376,8 +416,8 @@ The choice between ETI and HDI matters primarily for asymmetric posteriors. The 
      - Closest to CI structure
      - No direct analog
    * - Invariance to reparameterization
-     - Not invariant (quantiles transform non-linearly)
-     - Invariant under monotone increasing transforms
+     - Invariant under any monotone transformation :math:`g`: the ETI of :math:`g(\theta)` is :math:`g` applied to the ETI endpoints (swapped if :math:`g` is decreasing), because :math:`P(g(\theta) \le g(\theta_q) \mid y) = q`
+     - Not invariant under nonlinear transformations: the density of :math:`\phi = g(\theta)` carries the Jacobian :math:`|dg^{-1}/d\phi|`, so the highest-density set changes (invariant only under affine maps)
 
 
 Comparison with Frequentist Confidence Intervals
@@ -453,32 +493,42 @@ The most common application is assessing whether an effect is positive:
 
    def posterior_probability_from_samples(samples: np.ndarray,
                                            threshold: float = 0.0,
-                                           direction: str = 'greater') -> float:
+                                           direction: str = 'greater',
+                                           weights=None) -> float:
        """
-       Compute directional posterior probability from sample array.
-
-       Works for any posterior representation (MCMC, grid-weighted samples).
+       Compute directional posterior probability from posterior draws, or
+       from a grid posterior (grid values together with their weights).
 
        Parameters
        ----------
        samples : np.ndarray
-           1D array of posterior draws.
+           1D array of posterior draws, or the grid of parameter values
+           when ``weights`` is given.
        threshold : float
            The threshold value.
        direction : str
            'greater' or 'less'.
+       weights : np.ndarray, optional
+           Posterior weights of the grid values (they need not sum to 1).
+           Leave as None for posterior draws.
 
        Returns
        -------
        float
            Estimated posterior probability.
        """
+       samples = np.asarray(samples, dtype=float)
        if direction == 'greater':
-           return float(np.mean(samples > threshold))
+           selected = samples > threshold
        elif direction == 'less':
-           return float(np.mean(samples < threshold))
+           selected = samples < threshold
        else:
            raise ValueError("direction must be 'greater' or 'less'")
+
+       if weights is None:
+           return float(np.mean(selected))
+       weights = np.asarray(weights, dtype=float)
+       return float(np.sum(weights[selected]) / np.sum(weights))
 
 
 .. admonition:: Example 💡 Directional Assessment — Is Curry Truly Elite?
@@ -574,8 +624,8 @@ where :math:`\epsilon` is chosen based on domain knowledge — the smallest effe
 
    Given a posterior :math:`p(\theta \mid y)` and a ROPE :math:`[\theta_0 - \epsilon, \theta_0 + \epsilon]`:
 
-   - **Accept :math:`H_0`** (declare practical equivalence): if the 95% HDI lies entirely inside the ROPE
-   - **Reject :math:`H_0`** (declare practical significance): if the 95% HDI lies entirely outside the ROPE
+   - **Accept** :math:`H_0` (declare practical equivalence): if the 95% HDI lies entirely inside the ROPE
+   - **Reject** :math:`H_0` (declare practical significance): if the 95% HDI lies entirely outside the ROPE
    - **Remain undecided**: if the HDI overlaps the ROPE — more data are needed
 
    The posterior probability in the ROPE is a continuous summary of evidence:
@@ -1003,7 +1053,7 @@ Bringing It All Together
 
 This section transformed the posterior from a mathematical object into a practical inferential toolkit. The equal-tailed interval (ETI) and highest density interval (HDI) provide two approaches to posterior uncertainty quantification, with the HDI preferred for skewed posteriors and the ETI preferred for communication with frequentist audiences. Directional probabilities — :math:`P(\theta > \theta_0 \mid y)` — answer the question scientists actually ask, directly and without the conceptual apparatus of null hypothesis testing. The ROPE framework extends this to practical equivalence testing, replacing the binary reject/fail-to-reject structure with a three-outcome decision that acknowledges uncertainty. The posterior predictive interval propagates both epistemic and aleatoric uncertainty into predictions, producing wider and more honest intervals than frequentist plug-in alternatives.
 
-These tools apply to any posterior: the analytic conjugate posteriors from Section 5.2, the grid-based posteriors from Section 5.1, and the MCMC sample arrays generated throughout Sections 5.4–5.6. The functions in this section accept either frozen scipy distributions or numpy sample arrays, making them immediately reusable once MCMC replaces the conjugate/grid computation.
+These tools apply to any posterior: the analytic conjugate posteriors from Section 5.2, the grid-based posteriors from Section 5.1, and the MCMC sample arrays generated throughout Sections 5.4–5.6. The functions in this section accept either frozen scipy distributions or numpy sample arrays, making them immediately reusable once MCMC replaces the conjugate/grid computation. A grid posterior needs its weights: pass them to ``eti_from_samples`` and ``posterior_probability_from_samples`` through ``weights``, or first turn the grid into draws with ``rng.choice(grid, size=10_000, p=weights / weights.sum())`` and use any of the sample-based functions on those.
 
 The next section, :ref:`ch5_4-markov-chains`, lays the mathematical foundation for MCMC by developing Markov chain theory — the convergence guarantees that allow MCMC samples to be used in the inference functions developed here without modification.
 
@@ -1105,7 +1155,7 @@ Exercises
 
    **(b)** Compute both metrics for all four scenarios and display in a table. What happens to the p-value as :math:`n` grows? What happens to the Bayesian directional probability?
 
-   **(c)** At :math:`n = 100{,}000, k = 51{,}000`, the p-value is essentially zero. Is this a scientifically important finding? Use the ROPE analysis with ROPE = [0.49, 0.51] to give a practical answer.
+   **(c)** At :math:`n = 100{,}000, k = 51{,}000`, the p-value is essentially zero. Is this a scientifically important finding? Use the ROPE analysis with ROPE = [0.48, 0.52] to give a practical answer.
 
    **(d)** This exercise illustrates the **"significance filter"** problem. Explain in your own words why a small p-value at large :math:`n` does not imply a large effect, and how Bayesian directional probabilities and ROPE analysis provide complementary information.
 
@@ -1114,6 +1164,6 @@ Exercises
 
       **(b)** All four scenarios share MLE = 0.51. As :math:`n` increases, the posterior standard deviation shrinks proportionally to :math:`1/\sqrt{n}`, concentrating ever more tightly around 0.51. Because the posterior becomes increasingly precise, :math:`P(\theta > 0.5 \mid y)` *grows* monotonically from ≈0.58 (n=100) to effectively 1.0 (n=100,000) — not stays constant. The one-sided frequentist p-value also shrinks toward 0 over the same range. Both metrics are correctly reporting that we are increasingly certain the effect is positive. The pedagogical point is not that they diverge in direction, but that neither tells us the *magnitude* matters: a 1-percentage-point advantage over chance is being detected with increasing certainty, yet remains practically negligible. The ROPE analysis in part (c) is the tool that surfaces this distinction.
 
-      **(c)** For n=100,000, k=51,000: posterior is approximately Beta(51001, 49001), tightly concentrated at 0.51 with SD ≈ 0.0016. The 95% HDI is roughly (0.507, 0.513). ROPE [0.49, 0.51]: the HDI lies almost entirely above 0.51, so P(in ROPE) ≈ 0.02 and the decision is "reject practical equivalence" in the sense that the effect is detectable — but the effect *size* is only 1 percentage point. The ROPE correctly surfaces that this is statistically significant but scientifically negligible.
+      **(c)** For n=100,000, k=51,000: the posterior is Beta(51001, 49001), tightly concentrated at 0.510 with SD ≈ 0.0016. The 95% HDI is roughly (0.507, 0.513). With ROPE [0.48, 0.52] the HDI lies entirely *inside* the ROPE and :math:`P(\theta \in \text{ROPE} \mid y) \approx 1.000`, so by the decision rule we **accept practical equivalence**: the effect is real (:math:`p \approx 1.3 \times 10^{-10}`, :math:`P(\theta > 0.5 \mid y) \approx 1`) but practically negligible, a one-percentage-point edge. Statistically significant and scientifically negligible are both true at once; the p-value reports the first and the ROPE analysis the second. (Where the ROPE is drawn matters: with the narrower ROPE [0.49, 0.51] the posterior mean would sit exactly on the upper boundary, half the posterior mass would lie inside, and the decision would be "undecided".)
 
       **(d)** The p-value asks: "if H₀ were true, how often would we see data this extreme?" With n=100,000, even a 1% deviation from 0.5 is detected with near-certainty because the standard error shrinks as :math:`1/\sqrt{n}`. The Bayesian directional probability separates *precision* (how certain we are about the direction of the effect) from *magnitude* (how large the effect is). ROPE analysis operationalises magnitude by asking whether the posterior sits inside a scientifically meaningful null region — a question the p-value never answers.

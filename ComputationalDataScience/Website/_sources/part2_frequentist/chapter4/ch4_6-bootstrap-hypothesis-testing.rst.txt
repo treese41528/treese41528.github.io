@@ -1087,6 +1087,14 @@ The Rademacher distribution (random :math:`\pm 1`) is simplest and works well in
 
 **Python Implementation**:
 
+The statistic is the coefficient divided by its HC3 robust standard error. With :math:`\mathbf{A} = (\mathbf{X}^\top\mathbf{X})^{-1}\mathbf{X}^\top` (so that :math:`\hat{\boldsymbol\beta} = \mathbf{A}\mathbf{y}`) and :math:`a_{ji}` its :math:`(j,i)` entry,
+
+.. math::
+
+   \widehat{\text{Var}}_{\text{HC3}}(\hat{\beta}_j) = \sum_{i=1}^n a_{ji}^2\,\frac{e_i^2}{(1-h_{ii})^2}
+
+which is the :math:`(j,j)` entry of the sandwich :math:`(\mathbf{X}^\top\mathbf{X})^{-1}\mathbf{X}^\top \text{diag}\{e_i^2/(1-h_{ii})^2\}\,\mathbf{X}(\mathbf{X}^\top\mathbf{X})^{-1}`. The whole row :math:`a_j` is needed: the shortcut :math:`[(\mathbf{X}^\top\mathbf{X})^{-1}]_{jj}^2\sum_i x_{ij}^2 e_i^2/(1-h_{ii})^2` is correct only when the columns of :math:`\mathbf{X}` are orthogonal, and with an intercept and uncentered predictors it can be wrong by a large factor.
+
 .. code-block:: python
 
    def wild_bootstrap_test(X, y, test_index, B=999, weights='rademacher', seed=None):
@@ -1122,12 +1130,13 @@ The Rademacher distribution (random :math:`\pm 1`) is simplest and works well in
        beta_full = np.linalg.lstsq(X, y, rcond=None)[0]
        resid_full = y - X @ beta_full
        
-       # HC3-style robust standard error
-       H = X @ np.linalg.inv(X.T @ X) @ X.T
-       h = np.diag(H)
+       # HC3 robust standard error: the (j, j) entry of the sandwich
+       #   (X'X)^{-1} X' diag(e_i^2 / (1 - h_ii)^2) X (X'X)^{-1}
        XtX_inv = np.linalg.inv(X.T @ X)
+       A = XtX_inv @ X.T                 # beta_hat = A @ y
+       h = np.diag(X @ A)                # leverages h_ii
        resid_hc3 = resid_full / (1 - h)  # HC3 scaling
-       var_robust = XtX_inv[test_index, test_index]**2 * np.sum(resid_hc3**2 * X[:, test_index]**2)
+       var_robust = np.sum(A[test_index]**2 * resid_hc3**2)
        se_robust = np.sqrt(var_robust)
        t_obs = beta_full[test_index] / se_robust
 
@@ -1160,8 +1169,7 @@ The Rademacher distribution (random :math:`\pm 1`) is simplest and works well in
            beta_star = np.linalg.lstsq(X, y_star, rcond=None)[0]
            resid_star = y_star - X @ beta_star
            resid_star_hc3 = resid_star / (1 - h)
-           var_star = XtX_inv[test_index, test_index]**2 * \
-                      np.sum(resid_star_hc3**2 * X[:, test_index]**2)
+           var_star = np.sum(A[test_index]**2 * resid_star_hc3**2)
            se_star = np.sqrt(np.maximum(var_star, 1e-10))
            t_boot[b] = beta_star[test_index] / se_star  # Same formula as t_obs
 
@@ -1346,7 +1354,7 @@ Decision Framework
 
 **Use Permutation Tests When**:
 
-1. **:math:`H_0` implies exchangeability**: The classic case is :math:`H_0: F_X = F_Y` (same distribution), which makes group labels exchangeable.
+1. :math:`H_0` **implies exchangeability**: The classic case is :math:`H_0: F_X = F_Y` (same distribution), which makes group labels exchangeable.
 
 2. **Randomized experiments**: Under Fisher's sharp null of no treatment effect, treatment assignment is exchangeable.
 
@@ -1871,7 +1879,7 @@ Exercises
 
    a) Generate data from the model :math:`Y_i = 2 + 3X_{1i} + 0 \cdot X_{2i} + \varepsilon_i` where :math:`X_1, X_2 \sim N(0, 1)` and :math:`\varepsilon \sim N(0, 2)`. Note that :math:`\beta_2 = 0` (null is true). With :math:`n = 50`, implement the null-enforced residual bootstrap to test :math:`H_0: \beta_2 = 0`.
 
-   b) Introduce heteroscedasticity: :math:`\varepsilon_i \sim N(0, 0.5 + 0.5|X_{1i}|)`. Repeat the test using both standard residual bootstrap and wild bootstrap. Which maintains correct size?
+   b) Introduce heteroscedasticity: :math:`\varepsilon_i \sim N(0, 0.5 + 0.5|X_{1i}|)`. Repeat the test using both standard residual bootstrap and wild bootstrap. Which maintains correct size? (One p-value cannot answer a question about size: estimate each test's rejection rate over 1,000 simulated data sets, first with this error structure and then with the error standard deviation depending on :math:`X_2`, the regressor being tested.)
 
    c) Now set :math:`\beta_2 = 0.8` (alternative is true) and estimate power for both methods under heteroscedasticity.
 
@@ -1970,7 +1978,7 @@ Exercises
          mse_het = np.sum(resid_het**2) / (n - 3)
          XtX_inv_het = np.linalg.inv(X_het.T @ X_het)
          se_het = np.sqrt(mse_het * XtX_inv_het[2, 2])
-         t_obs_het = beta_hat_het[2] / se_het
+         t_obs_het = beta_hat_het[2] / se_het          # classical t
 
          # Restricted model
          X_rest_het = X_het[:, :2]
@@ -1978,7 +1986,7 @@ Exercises
          y_hat_rest = X_rest_het @ beta_rest_het
          resid_rest = Y_het - y_hat_rest
 
-         # Standard residual bootstrap
+         # Standard residual bootstrap (classical t for the data and for each replicate)
          t_boot_std = np.zeros(B)
          resid_cent = resid_rest - resid_rest.mean()
 
@@ -1993,29 +2001,106 @@ Exercises
 
          p_std = (np.sum(np.abs(t_boot_std) >= np.abs(t_obs_het)) + 1) / (B + 1)
 
-         # Wild bootstrap
-         H = X_het @ XtX_inv_het @ X_het.T
-         h = np.diag(H)
-         resid_scaled = resid_rest / np.sqrt(np.maximum(1 - h, 0.01))
+         # Wild bootstrap with an HC3 robust t. Two rules:
+         #   1. the SAME statistic is computed for the data and for every replicate;
+         #   2. T* is NOT recentered at the estimate. Y* is built from the restricted
+         #      fit, so beta_2 = 0 already holds in the bootstrap world.
+         A = XtX_inv_het @ X_het.T          # beta_hat = A @ Y
+         h = np.diag(X_het @ A)             # leverages h_ii
+
+         def t_hc3(b2, resid):
+             """beta_2 divided by its HC3 robust standard error."""
+             return b2 / np.sqrt(np.sum(A[2]**2 * (resid / (1 - h))**2))
+
+         t_obs_rob = t_hc3(beta_hat_het[2], resid_het)
 
          t_boot_wild = np.zeros(B)
          for b in range(B):
              v = rng.choice([-1, 1], n)
-             Y_star = y_hat_rest + resid_scaled * v
+             Y_star = y_hat_rest + resid_rest * v
              beta_star = np.linalg.lstsq(X_het, Y_star, rcond=None)[0]
              resid_star = Y_star - X_het @ beta_star
-             resid_star_sc = resid_star / np.sqrt(np.maximum(1 - h, 0.01))
-             var_star = XtX_inv_het[2, 2]**2 * np.sum(resid_star_sc**2 * X_het[:, 2]**2)
-             se_star = np.sqrt(var_star)
-             t_boot_wild[b] = (beta_star[2] - beta_hat_het[2]) / se_star if se_star > 0 else 0
+             t_boot_wild[b] = t_hc3(beta_star[2], resid_star)
 
-         p_wild = (np.sum(np.abs(t_boot_wild) >= np.abs(t_obs_het)) + 1) / (B + 1)
+         p_wild = (np.sum(np.abs(t_boot_wild) >= np.abs(t_obs_rob)) + 1) / (B + 1)
 
          print(f"Under heteroscedasticity:")
+         print(f"  Classical t: {t_obs_het:.4f}, HC3 robust t: {t_obs_rob:.4f}")
          print(f"  Standard bootstrap p-value: {p_std:.4f}")
          print(f"  Wild bootstrap p-value: {p_wild:.4f}")
 
-      The wild bootstrap maintains correct size under heteroscedasticity, while the standard residual bootstrap may not.
+      **Output:**
+
+      .. code-block:: text
+
+         Under heteroscedasticity:
+           Classical t: 0.1056, HC3 robust t: 0.1001
+           Standard bootstrap p-value: 0.9186
+           Wild bootstrap p-value: 0.9200
+
+      Neither test rejects for this one data set. That says nothing about size, which is a property of the procedure over repeated samples. The wild bootstrap code follows two rules that are easy to break: the *same* statistic (here the HC3 robust :math:`t`) is computed for the data and for every replicate, and :math:`T^*` is *not* recentered at :math:`\hat\beta_2`, because :math:`Y^*` is generated from the restricted fit and :math:`\beta_2 = 0` already holds in the bootstrap world.
+
+      **Parts (b) and (c): size and power by simulation**
+
+      .. code-block:: python
+
+         def reject_rates(beta2, het_on, n_sim=1000, B=399, alpha=0.05, seed=2024):
+             """
+             Rejection rates of the two tests of H0: beta_2 = 0 over n_sim data sets.
+             The error SD is 0.5 + 0.5|X_k| with k = het_on (1 or 2).
+             """
+             rng_s = np.random.default_rng(seed)
+             rej_std = rej_wild = 0
+             for _ in range(n_sim):
+                 Xs = np.column_stack([np.ones(n), rng_s.normal(size=n), rng_s.normal(size=n)])
+                 sd = 0.5 + 0.5 * np.abs(Xs[:, het_on])
+                 Ys = 2 + 3*Xs[:, 1] + beta2*Xs[:, 2] + rng_s.normal(size=n) * sd
+                 XtXi = np.linalg.inv(Xs.T @ Xs)
+                 A_s = XtXi @ Xs.T
+                 h_s = np.diag(Xs @ A_s)
+
+                 def t_stats(Ymat):
+                     """Classical t and HC3 t for beta_2, one column of Ymat per data set."""
+                     beta = A_s @ Ymat
+                     res = Ymat - Xs @ beta
+                     se_c = np.sqrt(np.sum(res**2, axis=0) / (n - 3) * XtXi[2, 2])
+                     se_r = np.sqrt((A_s[2]**2) @ (res / (1 - h_s)[:, None])**2)
+                     return beta[2] / se_c, beta[2] / se_r
+
+                 t_c, t_r = t_stats(Ys[:, None])
+                 Xr = Xs[:, :2]
+                 fit_r = Xr @ np.linalg.lstsq(Xr, Ys, rcond=None)[0]
+                 res_r = Ys - fit_r
+                 # Null-enforced replicates: resampled residuals, and wild multipliers
+                 Y_std = fit_r[:, None] + (res_r - res_r.mean())[rng_s.integers(0, n, (n, B))]
+                 Y_wild = fit_r[:, None] + res_r[:, None] * rng_s.choice([-1, 1], (n, B))
+                 p_s = (np.sum(np.abs(t_stats(Y_std)[0]) >= abs(t_c[0])) + 1) / (B + 1)
+                 p_w = (np.sum(np.abs(t_stats(Y_wild)[1]) >= abs(t_r[0])) + 1) / (B + 1)
+                 rej_std += p_s <= alpha
+                 rej_wild += p_w <= alpha
+             return rej_std / n_sim, rej_wild / n_sim
+
+         print(f"{'Setting':<44} {'Residual':>9} {'Wild':>7}")
+         for label, beta2, het_on in [("Size:  beta2 = 0,   SD depends on X1", 0.0, 1),
+                                      ("Size:  beta2 = 0,   SD depends on X2", 0.0, 2),
+                                      ("Power: beta2 = 0.8, SD depends on X1", 0.8, 1),
+                                      ("Power: beta2 = 0.8, SD depends on X2", 0.8, 2)]:
+             r_std, r_wild = reject_rates(beta2, het_on)
+             print(f"{label:<44} {r_std:>9.3f} {r_wild:>7.3f}")
+
+      **Output:**
+
+      .. code-block:: text
+
+         Setting                                       Residual    Wild
+         Size:  beta2 = 0,   SD depends on X1             0.052   0.061
+         Size:  beta2 = 0,   SD depends on X2             0.157   0.060
+         Power: beta2 = 0.8, SD depends on X1             0.999   0.995
+         Power: beta2 = 0.8, SD depends on X2             0.998   0.971
+
+      - **Size when the error variance depends on** :math:`X_1` (the design in part (b)): both tests are close to the nominal 5% (the Monte Carlo standard error of these rates is about 0.007). The tested regressor :math:`X_2` is independent of :math:`X_1`, and heteroscedasticity that is unrelated to the tested regressor does little harm to the classical :math:`t` for that coefficient.
+      - **Size when the error variance depends on** :math:`X_2` **itself**: the residual bootstrap rejects a true null about 16% of the time, three times the nominal rate, while the wild bootstrap stays near 6%. This is the situation the wild bootstrap is built for.
+      - **Power (part c)**: the wild bootstrap test has high power in both settings (0.995 and 0.971). The residual bootstrap's 0.998 in the second setting is not comparable, because that test does not hold its size there.
 
 
 .. admonition:: Exercise 4.6.4: Kolmogorov-Smirnov Permutation Test

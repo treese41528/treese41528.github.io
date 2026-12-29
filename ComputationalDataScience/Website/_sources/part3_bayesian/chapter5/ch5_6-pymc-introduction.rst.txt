@@ -219,6 +219,15 @@ coefficients have weakly informative priors :math:`\beta_j \stackrel{\text{iid}}
 \mathcal{N}(0, 10^2)`. We use complete-case analysis on the :math:`n = 714` passengers with a
 recorded age (of whom 290 survived).
 
+One practical point about scale. ``Age`` is in years (0.4 to 80), while the other columns are
+0/1 or 1 to 3. PyMC's default initialisation jitters each coefficient's starting value within
+:math:`\pm 1`, so the linear predictor can start near :math:`\pm 80`, where every fitted
+probability is 0 or 1 to machine precision. For many random seeds NUTS never recovers from such
+a start: with this model, ``random_seed=418`` leaves at least one of the four chains stuck,
+with thousands of divergent draws and :math:`\hat{R}` far above 1.01. We therefore start every
+chain at the prior mean with ``init='adapt_diag'``, which is clean for every seed we tried. The more general cure is the one from :ref:`ch5_2-prior-distributions`:
+centre and scale the predictor (for example, age in decades from 30) before fitting.
+
 .. code-block:: python
 
    import numpy as np
@@ -259,6 +268,7 @@ recorded age (of whom 290 survived).
            tune=1000,
            chains=4,
            target_accept=0.90,
+           init='adapt_diag',     # start at the prior mean; see the note on Age above
            random_seed=42,
            progressbar=False,
        )
@@ -290,18 +300,18 @@ Sampling, Diagnostics, and Posterior Summaries
    az.plot_pair(idata, var_names=['beta'],
                 kind='kde', divergences=True)
 
-Running this code yields output approximately as follows (coefficients in the order const,
+Running this code yields the following output (coefficients in the order const,
 male, Pclass, Age)::
 
-             mean     sd  hdi_2.5%  hdi_97.5%  mcse_mean  ess_bulk  ess_tail  r_hat
-   beta[0]  5.081  0.515     4.048      6.042      0.011      2313      2887   1.00
-   beta[1] -2.537  0.213    -2.965     -2.130      0.004      3429      3050   1.00
-   beta[2] -1.296  0.145    -1.569     -1.009      0.003      2592      2980   1.00
-   beta[3] -0.037  0.008    -0.052     -0.021      0.000      2969      3120   1.00
+             mean     sd  hdi_2.5%  hdi_97.5%  mcse_mean  mcse_sd  ess_bulk  ess_tail  r_hat
+   beta[0]  5.084  0.504     4.128      6.082      0.011    0.008    1964.0    3052.0    1.0
+   beta[1] -2.538  0.204    -2.930     -2.136      0.003    0.002    4338.0    4585.0    1.0
+   beta[2] -1.295  0.140    -1.563     -1.022      0.003    0.002    2542.0    3456.0    1.0
+   beta[3] -0.037  0.008    -0.052     -0.022      0.000    0.000    2424.0    3620.0    1.0
 
    Divergences: 0  (must be 0)
 
-Diagnostics pass: ``r_hat = 1.00`` for all four coefficients, ESS exceeds 2,300 (well above the
+Diagnostics pass: ``r_hat = 1.00`` for all four coefficients, ESS exceeds 1,900 (well above the
 400 threshold), and zero divergences. The coefficients are on the log-odds scale: the intercept
 ``const`` = 5.08, ``male`` = −2.54 (being male sharply lowers the survival odds), ``Pclass`` =
 −1.30 (each step toward a lower-status class lowers the odds), and ``Age`` = −0.037 (older
@@ -329,7 +339,7 @@ in 8,000 draws because NUTS proposals are far less correlated.
    coefficients (const, male, Pclass, Age): for each, the left panel shows the posterior
    density per chain and the right panel the sampled value against draw index. All four
    chains overlap with no visible trend ("caterpillar" appearance), :math:`\hat{R} = 1.00`
-   and ESS above 2,300 for every coefficient, and there were zero divergent transitions —
+   and ESS above 1,900 for every coefficient, and there were zero divergent transitions —
    the sampler has converged, so it is safe to interpret the posterior.
 
 Posterior Predictive Check
@@ -403,7 +413,8 @@ use ``pm.set_data`` before calling ``pm.sample_posterior_predictive``:
                             shape=X_data.shape[0])  # y resizes with X
 
        idata_pred = pm.sample(draws=2000, tune=1000, chains=4,
-                               target_accept=0.90, random_seed=42,
+                               target_accept=0.90, init='adapt_diag',
+                               random_seed=42,
                                progressbar=False)
 
    # Predict survival for four example profiles: [const, male, Pclass, Age]
@@ -431,10 +442,10 @@ use ``pm.set_data`` before calling ``pm.sample_posterior_predictive``:
 Expected output::
 
    Posterior predictive P(survive):
-     1st-class female, age 30     P = 0.934  95% [0.899, 0.960]
-     1st-class male, age 30       P = 0.534  95% [0.443, 0.624]
-     3rd-class female, age 30     P = 0.520  95% [0.435, 0.606]
-     3rd-class male, age 30       P = 0.080  95% [0.055, 0.110]
+     1st-class female, age 30     P = 0.934  95% [0.902, 0.959]
+     1st-class male, age 30       P = 0.534  95% [0.441, 0.623]
+     3rd-class female, age 30     P = 0.521  95% [0.433, 0.609]
+     3rd-class male, age 30       P = 0.080  95% [0.056, 0.110]
 
 The predictions propagate posterior uncertainty in all four coefficients through the sigmoid,
 producing a full predictive distribution — and a 95% interval — for each profile rather than a
@@ -939,10 +950,10 @@ Exercises
       that the model correctly identifies the overdispersion level.
 
 
-.. admonition:: Exercise 5.6.3: Diagnosing a Non-Converged Model
+.. admonition:: Exercise 5.6.3: A Non-Identified Model That Passes the Diagnostics
    :class: exercise
 
-   The following model specification has a pathology that causes poor convergence:
+   In the following model only the sum ``mu1 + mu2`` is identified by the data:
 
    .. code-block:: python
 
@@ -956,26 +967,42 @@ Exercises
           idata_bad = pm.sample(draws=2000, tune=1000, chains=4,
                                  random_seed=42, progressbar=False)
 
-   **(a)** Run ``az.summary`` and ``az.plot_trace`` on ``idata_bad``. What do ``r_hat`` and
-   ESS indicate?
+   **(a)** Run ``az.summary`` and ``az.plot_trace`` on ``idata_bad``, and count the divergences.
+   Does the model pass the decision rule of this section? Then look further: the step size and
+   tree depth in ``idata_bad.sample_stats``, the running time, and ``az.plot_pair``.
 
-   **(b)** Explain in terms of the posterior geometry why this model fails to converge.
+   **(b)** Describe the posterior geometry. Why is NUTS slow here, and what have the data told
+   you about ``mu1`` and ``mu2`` separately?
 
    **(c)** Propose a reparameterisation that resolves the non-identifiability.
 
    .. dropdown:: Solution
       :class-container: solution
 
-      **(a)** Both ``mu1`` and ``mu2`` will have ``r_hat ≫ 1`` (often 1.5–3.0) and very
-      low ESS (sometimes below 50). The trace plots will show the chains drifting in opposite
-      directions, with the sum ``mu1 + mu2`` stable but the individual components not.
+      **(a)** The standard diagnostics pass. With the seed shown, ``r_hat`` is 1.01 for both
+      parameters, ``ess_bulk`` is about 1,100 and ``ess_tail`` about 1,050 out of 8,000 draws,
+      and there are no divergences, so the decision rule (``r_hat ≤ 1.01``, ESS ``≥ 400``) is
+      met. The warning signs are elsewhere:
+
+      - the step size is tiny (about 0.02), trees reach depth 8, and some draws take about 250
+        leapfrog steps, so sampling takes roughly ten times as long as for the model in (c);
+      - ``az.plot_pair`` shows a needle-thin ridge: the posterior correlation of ``mu1`` and
+        ``mu2`` is −0.9998;
+      - ``mu1 + mu2`` is known precisely (posterior mean 5.09, SD 0.14), while ``mu1`` and
+        ``mu2`` each have posterior SD about 6.9, not much less than their prior SD of 10.
 
       **(b)** The likelihood depends only on :math:`\mu_1 + \mu_2`, not on either
-      individually. The posterior is a ridge — a flat direction in the
-      :math:`(\mu_1, \mu_2)` space along which :math:`\mu_1 + \mu_2 = \text{const}`. NUTS
-      cannot efficiently traverse this ridge because gradient information only points
-      perpendicular to the ridge in the likelihood direction, while the prior pulls the
-      parameters toward 0. The chain can drift along the ridge indefinitely.
+      individually, so the posterior is a long, thin Gaussian ridge along
+      :math:`\mu_1 + \mu_2 = \text{const}`: its SD is about 0.1 across the ridge and 10 along
+      it, where only the prior on :math:`\mu_1 - \mu_2` acts. NUTS needs a step size small
+      enough for the narrow direction and therefore many leapfrog steps to travel the long one;
+      a diagonal mass matrix cannot remove a correlation. Because the priors are proper, the
+      ridge has finite length and the sampler does converge. The data have told us nothing about
+      the difference :math:`\mu_1 - \mu_2`: each marginal SD is :math:`10/\sqrt{2} \approx 7.1`,
+      which is what the prior alone gives once the sum is fixed. (With flat priors the posterior
+      would be improper, and then the chains really would wander without bound: ``r_hat`` far
+      above 1.01, single-digit ESS, and divergences.) The lesson: passing diagnostics show that
+      the sampler worked, not that the parameters are identified.
 
       **(c)** Reparameterise as a single sum parameter:
 

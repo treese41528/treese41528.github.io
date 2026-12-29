@@ -122,30 +122,32 @@ Every language model has a **context window**—the maximum number of tokens it 
 Context Window Sizes on GenAI Studio
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The models available on GenAI Studio have varying context windows:
+The limit that matters is the one the service has deployed, which can be smaller than the limit on a model's own card. RCAC publishes the deployed limits on its `hosted models page <https://docs.rcac.purdue.edu/services/genai/models/>`_ (values as of August 2026):
 
-.. list-table:: Model Context Windows
+.. list-table:: Deployed Context Windows on GenAI Studio
    :header-rows: 1
-   :widths: 30 20 50
+   :widths: 36 18 46
 
    * - Model
-     - Context Window
+     - Deployed context
      - Notes
-   * - llama3.2:latest
-     - 8,192 tokens
-     - Good balance of capability and context
-   * - mistral:latest
-     - 8,192 tokens
-     - Fast, efficient for shorter tasks
-   * - gemma3:12b
-     - 8,192 tokens
-     - Strong general-purpose model
-   * - phi4:latest
+   * - ``gpt-oss:120b``
+     - 65,536 tokens
+     - Recommended by RCAC for general reasoning; text only
+   * - ``qwen3.8:27b``
+     - 65,536 tokens
+     - Recommended for coding and tool use; text and images
+   * - ``gemma4:26b-a4b``
+     - 65,536 tokens
+     - Recommended; text and images
+   * - ``llama4:latest``
      - 16,384 tokens
-     - Larger context window
-   * - deepseek-r1:1.5b
-     - 8,192 tokens
-     - Smallest model, fastest inference
+     - Recommended; text and images; the smallest window of the four
+   * - All other models (``gemma3:12b``, ``llama3.2:latest``, ``mistral:latest``, ``phi4:latest``, ``deepseek-r1:1.5b``, …)
+     - up to 65,536 tokens
+     - The server's limit. A model whose own window is smaller stops at its own limit, so check its model card.
+
+A large window is a ceiling, and it is seldom a good target: every token in the window is read on every call, so long prompts are slow, and GenAI Studio is a shared service. The examples below budget for a window of 8,192 tokens, the size of many earlier open-weight models. The window is a parameter of each function, so substitute the deployed limit of the model you use.
 
 Managing the Token Budget
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -413,7 +415,7 @@ Chunking solves the *size* problem; normalization solves the *quality* problem. 
 Standard Cleaning Pipeline
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Real-world text often contains artifacts that waste tokens and confuse models: HTML tags, duplicate whitespace, encoding errors, and invisible Unicode characters.
+Real-world text often contains artifacts that waste tokens and confuse models: HTML tags, duplicate whitespace, encoding errors, and invisible control characters. The function below removes them. It leaves line breaks and blank lines alone, because they mark the paragraphs that the semantic chunker splits on.
 
 .. code-block:: python
 
@@ -422,18 +424,25 @@ Real-world text often contains artifacts that waste tokens and confuse models: H
    def clean_text(text):
        """Standard text cleaning for LLM input.
 
-       Removes HTML, fixes whitespace, and normalizes Unicode.
+       Removes HTML tags, URLs, control characters, and repeated spaces.
+       Keeps line breaks and paragraph breaks.
        Deliberately does NOT lowercase, stem, or remove stop words—
        LLMs benefit from natural, well-formed text.
        """
+       # Use one kind of line ending
+       text = text.replace('\r\n', '\n').replace('\r', '\n')
        # Remove HTML tags
        text = re.sub(r'<[^>]+>', '', text)
-       # Remove URLs
+       # Replace URLs with a placeholder
        text = re.sub(r'https?://\S+', '[URL]', text)
-       # Normalize whitespace (collapse multiple spaces/newlines)
-       text = re.sub(r'\s+', ' ', text)
-       # Remove control characters (but keep newlines for structure)
+       # Remove control characters (this class leaves \n and \t alone)
        text = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', text)
+       # Collapse runs of spaces and tabs, but not newlines
+       text = re.sub(r'[ \t]+', ' ', text)
+       # Trim spaces at the ends of lines
+       text = re.sub(r' *\n *', '\n', text)
+       # Keep paragraph breaks: at most one blank line
+       text = re.sub(r'\n{3,}', '\n\n', text)
        return text.strip()
 
    raw = """<p>This is a <b>test</b> of the   cleaning pipeline.</p>
@@ -442,12 +451,18 @@ Real-world text often contains artifacts that waste tokens and confuse models: H
    """
    cleaned = clean_text(raw)
    print(f"Raw ({len(raw)} chars): {repr(raw[:80])}")
-   print(f"Clean ({len(cleaned)} chars): {cleaned}")
+   print(f"Clean ({len(cleaned)} chars):")
+   print(cleaned)
 
 .. code-block:: text
 
-   Raw (154 chars): '<p>This is a <b>test</b> of the   cleaning pipeline.</p>\nVisit https://example'
-   Clean (81 chars): This is a test of the cleaning pipeline. Visit [URL] for more info. Extra spaces and tabs here.
+   Raw (145 chars): '<p>This is a <b>test</b> of the   cleaning pipeline.</p>\nVisit https://example.c'
+   Clean (95 chars):
+   This is a test of the cleaning pipeline.
+   Visit [URL] for more info.
+   Extra spaces and tabs here.
+
+The three lines of the input are still three lines. The order of the steps matters: a single ``re.sub(r'\s+', ' ', text)`` would be shorter, but ``\s`` matches newlines too, so it would join every paragraph into one line and leave the semantic chunker nothing to split on.
 
 When NOT to Normalize
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -488,10 +503,13 @@ A production preprocessing pipeline combines all the steps above into a single, 
 
        def clean(self, text):
            """Remove noise while preserving natural language structure."""
+           text = text.replace('\r\n', '\n').replace('\r', '\n')
            text = re.sub(r'<[^>]+>', '', text)
            text = re.sub(r'https?://\S+', '[URL]', text)
-           text = re.sub(r'\s+', ' ', text)
            text = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', text)
+           text = re.sub(r'[ \t]+', ' ', text)      # spaces and tabs only
+           text = re.sub(r' *\n *', '\n', text)
+           text = re.sub(r'\n{3,}', '\n\n', text)   # paragraph breaks survive
            return text.strip()
 
        def chunk(self, text):
@@ -527,7 +545,14 @@ A production preprocessing pipeline combines all the steps above into a single, 
            chunks, current, size = [], [], 0
            for para in paragraphs:
                para_size = len(para.split())
-               if size + para_size > self.chunk_size and current:
+               if para_size > self.chunk_size:
+                   # Too long to keep whole: close the open chunk,
+                   # then split this paragraph by words.
+                   if current:
+                       chunks.append('\n\n'.join(current))
+                       current, size = [], 0
+                   chunks.extend(self._chunk_fixed(para))
+               elif size + para_size > self.chunk_size and current:
                    chunks.append('\n\n'.join(current))
                    current, size = [para], para_size
                else:
@@ -540,10 +565,7 @@ A production preprocessing pipeline combines all the steps above into a single, 
        def process(self, text):
            """Full pipeline: clean → check size → chunk if needed."""
            cleaned = self.clean(text)
-           word_count = len(cleaned.split())
-           estimated_tokens = int(word_count * 1.3)
-
-           if estimated_tokens <= self.chunk_size:
+           if len(cleaned.split()) <= self.chunk_size:   # chunk_size is in words
                return [cleaned]
            return self.chunk(cleaned)
 
@@ -571,12 +593,23 @@ A production preprocessing pipeline combines all the steps above into a single, 
    print(f"Chunk sizes: {report['sizes'][:5]}...")
    print(f"All within limit: {report['all_within_limit']}")
 
+   # The default strategy is "semantic": try it on text that has paragraphs.
+   semantic = TextPreprocessor(chunk_size=100)
+   paragraphs = [f"Paragraph {i} covers topic {i % 3}. " * 8 for i in range(10)]
+   sem_chunks = semantic.process("\n\n".join(paragraphs))
+   print(f"\nSemantic: {len(paragraphs)} paragraphs -> {len(sem_chunks)} chunks, "
+         f"sizes {semantic.validate(sem_chunks)['sizes']}")
+
 .. code-block:: text
 
    Input: 1000 words
    Chunks: 12
    Chunk sizes: [100, 100, 100, 100, 100]...
    All within limit: True
+
+   Semantic: 10 paragraphs -> 5 chunks, sizes [80, 80, 80, 80, 80]
+
+Cleaning must not destroy the boundaries that the chunker relies on. ``clean`` runs before ``chunk``, so it collapses spaces and tabs and keeps blank lines; if it erased them, the semantic strategy would receive one long paragraph and return the whole document as a single chunk, whatever ``chunk_size`` is. A paragraph that is itself longer than ``chunk_size`` cannot be kept whole, so ``_chunk_semantic`` splits it by words.
 
 Pipeline Validation
 ~~~~~~~~~~~~~~~~~~~~
@@ -727,8 +760,21 @@ Chapter 6.3 Exercises: Text Preprocessing
                               ("Semantic", chunks_semantic)]:
              chunk_embs = embedder.encode(chunks)
              sims = chunk_embs @ doc_emb        # unit-length vectors: dot product = cosine
-             print(f"{name:8s}: {len(chunks)} chunks, "
-                   f"avg similarity to full doc: {np.mean(sims):.4f}")
+             sizes = [len(c.split()) for c in chunks]
+             print(f"{name:8s}: {len(chunks)} chunks of {sizes} words, "
+                   f"avg similarity to full doc: {np.mean(sims):.3f}")
+
+      .. code-block:: text
+
+         Fixed   : 5 chunks of [30, 30, 30, 30, 1] words, avg similarity to full doc: 0.791
+         Overlap : 5 chunks of [30, 30, 30, 30, 21] words, avg similarity to full doc: 0.838
+         Semantic: 5 chunks of [27, 29, 29, 30, 6] words, avg similarity to full doc: 0.825
+
+      (A short document and 30-word chunks keep the output readable. The code is the same for a 1,000-word document and ``chunk_size=200``.)
+
+      **Reading the result.** The three averages are within 0.05 of each other, and their order is set by the leftover pieces. Fixed-size chunking ends with a one-word chunk (similarity 0.49) and the semantic strategy with a six-word one (0.64); over the four full-sized chunks, every strategy averages 0.87. This measure does not separate the strategies here.
+
+      It also favors large chunks. The more of the document a chunk holds, the closer its embedding is to the document's, and one chunk that holds everything scores exactly 1. A cleaning step that erased the blank lines would make the semantic strategy do just that, which is why ``clean`` keeps them. Use similarity to the whole document to spot degenerate chunks, such as the one-word chunk above. Judge a chunking strategy by whether retrieval finds the right passage for real questions (:ref:`Section 6.5 <ch6_5-retrieval-augmented-generation>`).
 
 
 .. admonition:: Exercise 6.3.3 — Context Window Budget Calculator
@@ -741,7 +787,7 @@ Chapter 6.3 Exercises: Text Preprocessing
    c) Given a long text, determines whether chunking is needed and, if so, how many chunks.
    d) Reports a complete budget breakdown.
 
-   Test it with a 2,000-word document against the 8,192-token window of llama3.2.
+   Test it with a 2,000-word document against an 8,192-token window.
 
    .. dropdown:: Solution
       :icon: unlock

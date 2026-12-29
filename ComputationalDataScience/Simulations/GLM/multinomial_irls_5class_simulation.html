@@ -101,6 +101,10 @@
 </div>
 </div>
 
+<div id="sep-warn" role="status" style="display:none;margin:8px 0;padding:8px 12px;border:1px solid #d29922;border-radius:6px;background:rgba(210,153,34,0.12);color:#e6edf3;font-size:13px;">
+  <strong>The MLE may not exist for this sample (separation).</strong> Some class can be separated perfectly, so &beta; keeps growing instead of settling. The distance plotted below is then measured from the last iterate, not from an MLE.
+</div>
+
 <div class="plots">
   <div class="panel">
     <div class="panel-title">Data &amp; decision regions</div>
@@ -350,9 +354,12 @@ function runGD(){
 
 // === MLE ===
 let mle=[];let mleFlat=[];
+let mleSuspect=false;   // true when the fit runs away: the MLE may not exist (separation)
 function computeMLE(){
   let beta=Array.from({length:nK-1},()=>Array(p).fill(0));
+  const norms=[];
   for(let t=0;t<200;t++){
+    norms.push(Math.sqrt(flattenBeta(beta).reduce((s,v)=>s+v*v,0)));
     const allMu=X.map(xi=>softmax(computeEtas(xi,beta)));
     const score=new Array(nP).fill(0);
     for(let i=0;i<n;i++){for(let k=0;k<nK-1;k++){const r=(y[i]===k?1:0)-allMu[i][k];for(let j=0;j<p;j++)score[k*p+j]+=X[i][j]*r;}}
@@ -365,6 +372,13 @@ function computeMLE(){
     beta=beta.map((bk,k)=>bk.map((v,j)=>v+delta[k*p+j]));
   }
   mle=beta;mleFlat=flattenBeta(beta);
+  // Runaway fit: the norm of beta is very large (the true norm is about 4), or it was
+  // still growing by more than 0.25 in each of the last five iterations.
+  norms.push(Math.sqrt(mleFlat.reduce((s,v)=>s+v*v,0)));
+  const m=norms.length;
+  let growing=m>=6;
+  for(let i=m-5;growing&&i<m;i++)if(!(norms[i]-norms[i-1]>0.25))growing=false;
+  mleSuspect=!(norms[m-1]<=25)||growing;
 }
 
 // === CANVAS ===
@@ -610,14 +624,16 @@ function drawConv(step){
   const pad={l:48,r:15,t:15,b:30};
   const pw=w-pad.l-pad.r,ph=h-pad.t-pad.b;
 
-  const irlsErr=irlsPath.map(s=>{let e=0;for(let d=0;d<nP;d++)e+=(s.betaFlat[d]-mleFlat[d])**2;return Math.sqrt(e);});
+  // reference point: the MLE, or the last IRLS iterate when no MLE seems to exist
+  const refFlat=mleSuspect?irlsPath[irlsPath.length-1].betaFlat:mleFlat;
+  const irlsErr=irlsPath.map(s=>{let e=0;for(let d=0;d<nP;d++)e+=(s.betaFlat[d]-refFlat[d])**2;return Math.sqrt(e);});
   const irlsLog=irlsErr.map(e=>e>1e-20?Math.log10(e):-20);
 
   const showGD=document.getElementById('chk-gd').checked;
   let gdLog=[];
   if(showGD){
     const gdValid=gdPath.filter(s=>!s.diverged);
-    const gdErr=gdValid.map(s=>{let e=0;for(let d=0;d<nP;d++)e+=(s.betaFlat[d]-mleFlat[d])**2;return Math.sqrt(e);});
+    const gdErr=gdValid.map(s=>{let e=0;for(let d=0;d<nP;d++)e+=(s.betaFlat[d]-refFlat[d])**2;return Math.sqrt(e);});
     gdLog=gdErr.map(e=>e>1e-20?Math.log10(e):-20);
   }
 
@@ -674,7 +690,7 @@ function drawConv(step){
   ctx.fillStyle='#8b949e';ctx.font=fLabel;ctx.textAlign='center';
   ctx.fillText('Iteration (log)',pad.l+pw/2,pad.t+ph+16);
   ctx.save();ctx.translate(11,pad.t+ph/2);ctx.rotate(-Math.PI/2);ctx.textAlign='center';
-  ctx.fillText('log\u2081\u2080 \u2016\u03B2 \u2212 MLE\u2016',0,0);ctx.restore();
+  ctx.fillText('log\u2081\u2080 \u2016\u03B2 \u2212 '+(mleSuspect?'last iterate':'MLE')+'\u2016',0,0);ctx.restore();
 }
 
 // === METRICS ===
@@ -686,7 +702,7 @@ function updateMetrics(step){
   document.getElementById('metrics').innerHTML=`
     <div class="mc"><div class="mc-label">${km('\\ell(\\boldsymbol{\\beta})')}</div><div class="mc-val" style="color:var(--green)">${st.ll.toFixed(4)}</div></div>
     <div class="mc"><div class="mc-label">${km('\\|\\nabla\\ell\\|')}</div><div class="mc-val" style="color:var(--amber)">${st.gradNorm.toExponential(2)}</div></div>
-    <div class="mc"><div class="mc-label">${km('\\|\\hat\\beta - MLE\\|')}</div><div class="mc-val" style="color:var(--amber)">${err.toExponential(2)}</div></div>
+    <div class="mc"><div class="mc-label">${mleSuspect?km('\\|\\boldsymbol{\\beta}\\|')+' (no MLE)':km('\\|\\hat\\beta - MLE\\|')}</div><div class="mc-val" style="color:var(--amber)">${mleSuspect?Math.sqrt(st.betaFlat.reduce((s,v)=>s+v*v,0)).toFixed(2):err.toExponential(2)}</div></div>
     <div class="mc"><div class="mc-label">Accuracy</div><div class="mc-val" style="color:var(--${acc>=0.7?'green':acc>=0.4?'amber':'red'})">${(100*acc).toFixed(0)}%</div></div>
     <div class="mc"><div class="mc-label">Parameters</div><div class="mc-val" style="color:var(--tx)">${nP} = (${nK-1})&times;${p}</div></div>
     <div class="mc"><div class="mc-label">Fisher dim</div><div class="mc-val" style="color:var(--tx)">${nP}&times;${nP}</div></div>
@@ -754,6 +770,7 @@ function render(){
 
 function init(){
   genData();computeMLE();runIRLS();runGD();currentStep=0;
+  document.getElementById('sep-warn').style.display=mleSuspect?'block':'none';
   document.getElementById('iter-slider').max=irlsPath.length-1;
   buildLegend();render();
 }

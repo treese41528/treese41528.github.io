@@ -150,7 +150,7 @@ The Pareto-:math:`k` Diagnostic
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The shape parameter :math:`k` of the fitted Pareto distribution for observation :math:`i` is
-the **Pareto-:math:`k` diagnostic**. It measures how much that observation influences the
+the **Pareto-**\ :math:`k` **diagnostic**. It measures how much that observation influences the
 posterior — equivalently, how hard it is to approximate the leave-one-out posterior from the
 full posterior.
 
@@ -195,6 +195,11 @@ are overdispersed it should win on LOO. Here we deliberately generate the counts
 Poisson* process, so the extra parameter is unnecessary — a controlled case that lets us see
 what LOO reports when the simpler model is in fact correct.
 
+The Negative Binomial reduces to the Poisson as its dispersion parameter :math:`\phi \to \infty`.
+We therefore put the prior on :math:`1/\phi`, so that the Poisson (:math:`1/\phi = 0`) lies
+inside the Negative Binomial model's prior. A prior that kept :math:`\phi` small would force
+overdispersion on the model and penalise it for its prior, not for its extra parameter.
+
 .. code-block:: python
 
    import numpy as np
@@ -232,7 +237,10 @@ what LOO reports when the simpler model is in fact correct.
    with pm.Model() as nb_model:
        alpha = pm.Normal('alpha', mu=3.0, sigma=1.0)
        beta  = pm.Normal('beta',  mu=0.0, sigma=1.0)
-       phi   = pm.HalfNormal('phi', sigma=5.0)   # dispersion; larger = closer to Poisson
+       # Prior on 1/phi: inv_phi -> 0 is the Poisson limit, so the Poisson
+       # model sits inside the Negative Binomial model's prior
+       inv_phi = pm.HalfNormal('inv_phi', sigma=1.0)
+       phi   = pm.Deterministic('phi', 1.0 / inv_phi)   # dispersion; larger = closer to Poisson
        lam   = pm.Deterministic('lambda', pm.math.exp(alpha + beta * temp_raw))
        y     = pm.NegativeBinomial('y', mu=lam, alpha=phi, observed=y_count)
        idata_nb = pm.sample(
@@ -268,51 +276,56 @@ what LOO reports when the simpler model is in fact correct.
        ic="loo",
    )
    print("\n=== az.compare (LOO) ===")
-   print(comparison.to_string())
+   print(comparison.round(2).to_string())
 
-Running this code produces output approximately as follows::
+Running this code produces the following output::
 
    === LOO ===
-   Poisson:          ELPD = -298.14  SE = 6.94  p_loo = 1.69
-   Negative Binomial: ELPD = -300.42  SE = 5.34  p_loo = 0.89
+   Poisson:          ELPD = -285.67  SE = 6.94  p_loo = 1.75
+   Negative Binomial: ELPD = -286.60  SE = 6.61  p_loo = 1.71
 
    === WAIC ===
-   Poisson:          ELPD = -298.13  p_waic = 1.68
-   Negative Binomial: ELPD = -300.42  p_waic = 0.89
+   Poisson:          ELPD = -285.66  p_waic = 1.75
+   Negative Binomial: ELPD = -286.59  p_waic = 1.70
 
    === az.compare (LOO) ===
-                      rank  elpd_loo    p_loo  elpd_diff     se   dse  warning  scale
-   Poisson               0   -298.14     1.69       0.00   6.94  0.00    False    log
-   Negative Binomial     1   -300.42     0.89       2.28   5.34  1.44    False    log
+                      rank  elpd_loo  p_loo  elpd_diff  weight    se   dse  warning scale
+   Poisson               0   -285.67   1.75       0.00     1.0  6.94  0.00    False   log
+   Negative Binomial     1   -286.60   1.71       0.93     0.0  6.61  0.49    False   log
 
 The Poisson model ranks first, as expected — the data were generated from a Poisson
 distribution, so the Negative Binomial's extra dispersion parameter earns no predictive return.
-Recall from :eq:`elpd-def` that higher ELPD is better; here the ELPD difference is only 2.28
-with a difference standard error (``dse``) of 1.44 — a ratio of about 1.6, **well below the
+Recall from :eq:`elpd-def` that higher ELPD is better; here the ELPD difference is only 0.93
+with a difference standard error (``dse``) of 0.49 — a ratio of about 1.9, **well below the
 rule-of-thumb threshold of 4**. The comparison is therefore *inconclusive*: the two models
 predict these equidispersed counts about equally well, and we cannot claim a meaningful
 difference from these data. (This is exactly the trap the box below warns against — a small ELPD
-gap is not decisive.) The ``p_loo`` values (1.69 vs 0.89) estimate the effective number of
-parameters each model actually uses.
+gap is not decisive.) The ``weight`` column, which ``az.compare`` computes by stacking, puts all
+its weight on the Poisson model: the Negative Binomial adds nothing to the predictions. The
+``p_loo`` values (1.75 and 1.71) are not parameter counts. ``p_loo`` measures how sensitive
+each observation's log-likelihood is to posterior uncertainty; here both are close to 2 because
+the Negative Binomial's posterior for :math:`1/\phi` is concentrated near 0, where the two
+models coincide.
 
 .. figure:: https://pqyjaywwccbnqpwgeiuv.supabase.co/storage/v1/object/public/STAT%20418%20Images/assets/PartIII/Chapter5/ch5_7_fig31_loo_elpd.png
    :alt: Two-panel figure. Left: Poisson regression fitted mean curve with one held-out
          observation highlighted as a red star and its log predictive density annotated.
-         Right: horizontal dot-and-error-bar comparison of Poisson vs Negative Binomial ELPD,
-         showing overlapping error bars and a ΔELPD/dSE ratio below 4.
+         Right: horizontal dot-and-error-bar comparison of Poisson and Negative Binomial ELPD,
+         minus 285.7 and minus 286.6, with almost completely overlapping error bars and a
+         ΔELPD/dSE ratio of 1.9, below 4.
    :align: center
    :width: 100%
 
    **Figure 5.31.** PSIS-LOO in concept and practice. *Left*: the leave-one-out idea made
-   concrete — observation 12 (:math:`y_{12} = 16`) is held out, the model is fitted on the
-   remaining 99 sites, and the log predictive density :math:`\log p(y_{12} \mid y_{-12})
-   \approx -2.34` is evaluated at the held-out value. Summing this quantity over all 100
-   observations gives :math:`\widehat{\mathrm{ELPD}}_{\mathrm{LOO}}` as defined in :eq:`loo-elpd`. *Right*: the
-   ``az.compare`` result for Poisson vs Negative Binomial regression. Both models have
-   overlapping :math:`\pm 2\,\mathrm{SE}` error bars; the :math:`\Delta\mathrm{ELPD}/\mathrm{dSE}`
-   ratio is 1.6, well below the 4.0 threshold for a meaningful difference. On data generated
-   from a Poisson process, the extra dispersion parameter of the Negative Binomial earns no
-   predictive return.
+   concrete — observation 12 (:math:`y_{12} = 16`) is held out, and the log predictive density
+   :math:`\log p(y_{12} \mid y_{-12}) \approx -2.35` is evaluated at the held-out value. (The
+   value is the PSIS-LOO estimate from the full fit; no model is refitted.) Summing this quantity
+   over all 100 observations gives :math:`\widehat{\mathrm{ELPD}}_{\mathrm{LOO}}` as defined in
+   :eq:`loo-elpd`. *Right*: the ``az.compare`` result for Poisson vs Negative Binomial regression,
+   drawn from the fits above. The :math:`\pm 2\,\mathrm{SE}` error bars overlap almost completely;
+   the :math:`\Delta\mathrm{ELPD}/\mathrm{dSE}` ratio is 1.9, well below the 4.0 threshold for a
+   meaningful difference. On data generated from a Poisson process, the extra dispersion
+   parameter of the Negative Binomial earns no predictive return.
 
 Reading the ``az.compare`` Table
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -320,9 +333,12 @@ Reading the ``az.compare`` Table
 The ``az.compare`` output is the standard reporting format for model comparison in ArviZ:
 
 - **rank**: Models sorted best (0) to worst; best = highest ELPD.
-- **elpd_loo**: The ELPD estimate. Differences are on the log scale, so a difference of 1
-  corresponds to the best model assigning roughly :math:`e^1 \approx 2.7` times higher
-  predictive density to held-out data on average per observation.
+- **elpd_loo**: The ELPD estimate, a *sum* over the :math:`n` observations on the log scale.
+  A difference :math:`\Delta` means the better model's leave-one-out predictive densities,
+  multiplied over all :math:`n` points, are :math:`e^{\Delta}` times larger. Per observation
+  the geometric-mean ratio is :math:`e^{\Delta/n}`: for :math:`n = 100`, a difference of 1 is
+  only about 1% per observation.
+- **weight**: Stacking weight; how much each model contributes to the best combined prediction.
 - **p_loo**: Effective number of parameters. Much larger than the actual parameter count
   indicates overfitting or high-leverage observations.
 - **elpd_diff**: ELPD of each model minus ELPD of the best model (always 0 for rank 0).

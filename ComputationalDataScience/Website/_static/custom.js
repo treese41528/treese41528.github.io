@@ -13,6 +13,29 @@ document.addEventListener('DOMContentLoaded', function() {
     document.body.insertBefore(skip, document.body.firstChild);
   }
 
+  // 0b) Mobile / zoomed menu button. The theme's control is a bare <i> icon: it cannot be
+  // focused, has no role and no name. Replace it with a button that keeps the theme's
+  // delegated click handler (data-toggle), and report whether the menu is open.
+  var menuIcon = document.querySelector('.wy-nav-top [data-toggle="wy-nav-top"]');
+  if (menuIcon) {
+    var menuBtn = document.createElement('button');
+    menuBtn.type = 'button';
+    menuBtn.setAttribute('data-toggle', 'wy-nav-top');
+    menuBtn.setAttribute('aria-label', 'Open navigation menu');
+    menuBtn.setAttribute('aria-expanded', 'false');
+    menuBtn.innerHTML = '<span class="fa fa-bars" aria-hidden="true"></span>';
+    menuIcon.replaceWith(menuBtn);
+    menuBtn.addEventListener('click', function() {
+      setTimeout(function() {
+        var side = document.querySelector('nav.wy-nav-side');
+        var open = !!side && side.classList.contains('shift');
+        menuBtn.setAttribute('aria-expanded', String(open));
+        menuBtn.setAttribute('aria-label', open ? 'Close navigation menu' : 'Open navigation menu');
+        if (open) { var first = side.querySelector('a'); if (first) first.focus(); }
+      }, 0);
+    });
+  }
+
   // 1) Search input ARIA
   var searchInput = document.querySelector('.wy-side-nav-search input[type="text"], .bd-search input[type="search"]');
   if (searchInput) {
@@ -34,56 +57,42 @@ document.addEventListener('DOMContentLoaded', function() {
     heading.setAttribute('aria-level', '2');
   });
 
-  // ----- Scrollable focusability -----
+  // ----- Scrollable focusability (WCAG 2.1.1) -----
 
-  // Helper to detect overflow
-  function isOverflow(el) {
-    var cs = window.getComputedStyle ? getComputedStyle(el) : el.style;
-    var overflowX = cs.overflowX || 'visible';
-    var overflowY = cs.overflowY || 'visible';
-    var overflowVisible = (overflowX === 'visible' && overflowY === 'visible');
-    var dimsOverflow = (el.scrollHeight > el.clientHeight) || (el.scrollWidth > el.clientWidth);
-    return (!overflowVisible) && dimsOverflow;
+  // Code blocks, wide tables and inline-styled panels that overflow get a Tab stop and a
+  // unique name, so they can be scrolled from the keyboard. Overflow is re-checked on load,
+  // after a resize or zoom, and whenever a solution is opened: a block inside a closed
+  // dropdown measures 0 px, and a block can start overflowing only after zooming.
+  // (The sidebar is not tagged: it scrolls with the page and its links are focusable.)
+  var scrollerCount = { 'Code example': 0, 'Table': 0, 'Scrollable content': 0 };
+  function tagScrollers() {
+    var groups = [
+      ['Code example', document.querySelectorAll('div.highlight pre, pre')],
+      ['Table', document.querySelectorAll('.wy-table-responsive')],
+      ['Scrollable content', document.querySelectorAll('[style*="overflow"]')]
+    ];
+    groups.forEach(function(g) {
+      Array.prototype.forEach.call(g[1], function(el) {
+        if (el.hasAttribute('tabindex')) return;
+        var cs = getComputedStyle(el);
+        var canScroll = cs.overflowX !== 'visible' || cs.overflowY !== 'visible';
+        var overflows = el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight;
+        if (!canScroll || !overflows) return;
+        scrollerCount[g[0]]++;
+        el.setAttribute('tabindex', '0');
+        if (!el.hasAttribute('role')) el.setAttribute('role', 'region');
+        if (!el.hasAttribute('aria-label')) el.setAttribute('aria-label', g[0] + ' ' + scrollerCount[g[0]]);
+      });
+    });
   }
-
-  // 1) Scrollable sidebars
-  var sidebars = document.querySelectorAll('.wy-side-scroll, .bd-sidebar__content, .sidebar-scroll');
-  Array.prototype.forEach.call(sidebars, function(el) {
-    if (isOverflow(el) && !el.hasAttribute('tabindex')) {
-      el.setAttribute('tabindex', '0');
-      el.setAttribute('role', el.getAttribute('role') || 'navigation');
-      if (!el.hasAttribute('aria-label')) el.setAttribute('aria-label', 'Section navigation');
-    }
+  tagScrollers();
+  window.addEventListener('load', tagScrollers);
+  var resizeTimer = null;
+  window.addEventListener('resize', function() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(tagScrollers, 200);
   });
-
-  // 2) Overflowing code blocks — number the labels so each scrollable region
-  // landmark has a UNIQUE accessible name (axe "landmark-unique").
-  var pres = document.querySelectorAll('div.highlight pre, pre');
-  var codeIdx = 0;
-  Array.prototype.forEach.call(pres, function(pre) {
-    var overflow = pre.scrollWidth > pre.clientWidth || pre.scrollHeight > pre.clientHeight;
-    if (overflow && !pre.hasAttribute('tabindex')) {
-      codeIdx++;
-      pre.setAttribute('tabindex', '0');
-      if (!pre.hasAttribute('role')) pre.setAttribute('role', 'region');
-      if (!pre.hasAttribute('aria-label')) pre.setAttribute('aria-label', 'Code example ' + codeIdx);
-    }
-  });
-
-  // 3) Any inline-styled overflow panels — likewise uniquely labelled.
-  var overflowEls = document.querySelectorAll('[style*="overflow"]');
-  var scrollIdx = 0;
-  Array.prototype.forEach.call(overflowEls, function(el) {
-    var cs = window.getComputedStyle ? getComputedStyle(el) : el.style;
-    var overflow = (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') &&
-                   (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth);
-    if (overflow && !el.hasAttribute('tabindex')) {
-      scrollIdx++;
-      el.setAttribute('tabindex', '0');
-      if (!el.hasAttribute('role')) el.setAttribute('role', 'region');
-      if (!el.hasAttribute('aria-label')) el.setAttribute('aria-label', 'Scrollable content ' + scrollIdx);
-    }
-  });
+  document.addEventListener('toggle', tagScrollers, true);   // toggle does not bubble; capture it
 
   // ----- Iframe titles (generic, not course-specific) -----
 
@@ -189,59 +198,34 @@ document.addEventListener('DOMContentLoaded', function() {
     // Insert before first exercise
     firstExercise.parentNode.insertBefore(controlDiv, firstExercise);
     
-    // Expand all solutions
-    expandBtn.addEventListener('click', function() {
-      // sphinx-design dropdowns use <details> elements with class sd-dropdown
-      var dropdowns = document.querySelectorAll('div.admonition.exercise details.sd-dropdown');
-      Array.prototype.forEach.call(dropdowns, function(details) {
-        details.open = true;
+    // Every solution dropdown on the page: nested in its exercise, or placed right after it.
+    function solutionDropdowns() {
+      return Array.prototype.filter.call(
+        document.querySelectorAll('[role="main"] details.sd-dropdown'),
+        function(d) {
+          var sum = d.querySelector('summary');
+          return d.closest('.exercise') || d.classList.contains('solution') ||
+                 (d.previousElementSibling && d.previousElementSibling.matches('div.admonition.exercise')) ||
+                 (sum && /^\s*Solution/.test(sum.textContent));
+        });
+    }
+
+    var solutionStatus = document.createElement('span');
+    solutionStatus.className = 'visually-hidden';
+    solutionStatus.setAttribute('aria-live', 'polite');
+    controlDiv.appendChild(solutionStatus);
+
+    function setAllSolutions(open) {
+      var all = solutionDropdowns();
+      all.forEach(function(d) { d.open = open; });
+      // sphinx-togglebutton boxes inside exercises, if any
+      Array.prototype.forEach.call(document.querySelectorAll('div.admonition.exercise .toggle'), function(el) {
+        el.classList.toggle('toggle-hidden', !open);
       });
-      
-      // Also try more general selector for any details in exercises
-      var allDetails = document.querySelectorAll('div.admonition.exercise details');
-      Array.prototype.forEach.call(allDetails, function(details) {
-        details.open = true;
-      });
-      
-      // Also handle any sphinx-togglebutton elements if present
-      var toggleHidden = document.querySelectorAll('div.admonition.exercise .toggle.toggle-hidden');
-      Array.prototype.forEach.call(toggleHidden, function(el) {
-        el.classList.remove('toggle-hidden');
-      });
-      
-      // Update all summary aria-expanded attributes
-      var summaries = document.querySelectorAll('div.admonition.exercise details summary');
-      Array.prototype.forEach.call(summaries, function(summary) {
-        summary.setAttribute('aria-expanded', 'true');
-      });
-    });
-    
-    // Collapse all solutions
-    collapseBtn.addEventListener('click', function() {
-      // sphinx-design dropdowns
-      var dropdowns = document.querySelectorAll('div.admonition.exercise details.sd-dropdown');
-      Array.prototype.forEach.call(dropdowns, function(details) {
-        details.open = false;
-      });
-      
-      // Also try more general selector
-      var allDetails = document.querySelectorAll('div.admonition.exercise details');
-      Array.prototype.forEach.call(allDetails, function(details) {
-        details.open = false;
-      });
-      
-      // Also handle sphinx-togglebutton elements
-      var toggleVisible = document.querySelectorAll('div.admonition.exercise .toggle:not(.toggle-hidden)');
-      Array.prototype.forEach.call(toggleVisible, function(el) {
-        el.classList.add('toggle-hidden');
-      });
-      
-      // Update all summary aria-expanded attributes
-      var summaries = document.querySelectorAll('div.admonition.exercise details summary');
-      Array.prototype.forEach.call(summaries, function(summary) {
-        summary.setAttribute('aria-expanded', 'false');
-      });
-    });
+      solutionStatus.textContent = all.length + (all.length === 1 ? ' solution ' : ' solutions ') + (open ? 'shown' : 'hidden');
+    }
+    expandBtn.addEventListener('click', function() { setAllSolutions(true); });
+    collapseBtn.addEventListener('click', function() { setAllSolutions(false); });
   }
 
   // Add ARIA attributes to sphinx-design dropdown summaries for accessibility
@@ -256,6 +240,64 @@ document.addEventListener('DOMContentLoaded', function() {
       details.addEventListener('toggle', function() {
         summary.setAttribute('aria-expanded', details.open ? 'true' : 'false');
       });
+    }
+  });
+
+  // ----- Exercises as headings; solutions named after their exercise (WCAG 1.3.1, 2.4.6) -----
+
+  // Exercise titles look like headings but are paragraphs, so they are exposed as headings
+  // one level below the section they sit in. Each "Solution" button is named
+  // "Solution to Exercise N", which keeps the visible word first (2.5.3 Label in Name).
+  Array.prototype.forEach.call(document.querySelectorAll('div.admonition.exercise'), function(ex) {
+    var title = ex.querySelector(':scope > .admonition-title');
+    if (!title) return;
+    var sec = ex.closest('section');
+    var h = sec && sec.querySelector('h1, h2, h3, h4, h5');
+    title.setAttribute('role', 'heading');
+    title.setAttribute('aria-level', String(h ? Math.min(6, +h.tagName.charAt(1) + 1) : 3));
+    var name = title.textContent.split(':')[0].trim();
+    var dropdowns = Array.prototype.slice.call(ex.querySelectorAll('details.sd-dropdown'));
+    var next = ex.nextElementSibling;
+    if (next && next.matches('details.sd-dropdown')) dropdowns.push(next);
+    dropdowns.forEach(function(d) {
+      var sum = d.querySelector('summary');
+      if (sum && /^\s*Solution/.test(sum.textContent) && !sum.hasAttribute('aria-label')) {
+        sum.setAttribute('aria-label', sum.textContent.trim().replace(/\s+/g, ' ') + ' to ' + name);
+      }
+    });
+  });
+
+  // Heading, figure, table and equation permalinks: the theme's icon is a private-use
+  // character, which became the link's name. Name them from the title attribute.
+  Array.prototype.forEach.call(document.querySelectorAll('a.headerlink'), function(a) {
+    var label = a.getAttribute('title') || 'Permalink';
+    var parent = a.parentElement;
+    if (parent && parent.classList.contains('eqno')) {
+      label += ' ' + parent.textContent.replace(a.textContent, '').trim();
+    }
+    a.setAttribute('aria-label', label);
+  });
+
+  // Search page: give it an h1 and announce "Search finished, found N pages".
+  var searchResults = document.getElementById('search-results');
+  if (searchResults) {
+    searchResults.setAttribute('aria-live', 'polite');
+    if (!document.querySelector('[role="main"] h1')) {
+      var searchH1 = document.createElement('h1');
+      searchH1.textContent = 'Search';
+      searchResults.parentNode.insertBefore(searchH1, searchResults);
+    }
+  }
+
+  // Copy buttons confirm with an icon and a colour only; say it as well.
+  var copyStatus = document.createElement('div');
+  copyStatus.className = 'visually-hidden';
+  copyStatus.setAttribute('aria-live', 'polite');
+  document.body.appendChild(copyStatus);
+  document.addEventListener('click', function(e) {
+    if (e.target.closest && e.target.closest('button.copybtn')) {
+      copyStatus.textContent = '';
+      setTimeout(function() { copyStatus.textContent = 'Copied to clipboard'; }, 50);
     }
   });
 
@@ -325,5 +367,67 @@ document.addEventListener('DOMContentLoaded', function() {
         setTimeout(function() { URL.revokeObjectURL(objUrl); }, 1500);
       }).catch(function() { window.open(url, '_blank'); }); // fallback: open in a new tab
     });
+  });
+});
+
+// ----- Keyboard focus starts in the content, not the sidebar (WCAG 2.4.1, 2.4.3) -----
+// On load and on every hashchange the theme scrolls the current sidebar entry into view,
+// which in Chromium moves the place the next Tab starts from into the sidebar. The skip
+// link and in-page links then led straight back to the sidebar. Put the starting point
+// back: on the link's target, or at the top of the page.
+(function() {
+  function setFocusStart(el) {
+    var had = el.hasAttribute('tabindex');
+    if (!had) el.setAttribute('tabindex', '-1');
+    el.focus({ preventScroll: true });
+    if (!had) el.removeAttribute('tabindex');
+  }
+  function focusStartFromHash() {
+    var id = decodeURIComponent(location.hash.slice(1));
+    var target = id && document.getElementById(id);
+    setFocusStart(target || document.body);
+  }
+  window.addEventListener('load', function() { setTimeout(focusStartFromHash, 0); });
+  window.addEventListener('hashchange', function() { setTimeout(focusStartFromHash, 0); });
+})();
+
+// ----- Sidebar expand buttons and toggle boxes (they do not exist until load) -----
+window.addEventListener('load', function() {
+  // The theme puts an expand button inside every sidebar link that has children. It is
+  // 15 px wide, named with a private-use icon character, and nested in a link. The link
+  // itself opens the branch, so the button is taken out of the Tab order and hidden from
+  // assistive technology; mouse users can still click it.
+  Array.prototype.forEach.call(document.querySelectorAll('button.toctree-expand'), function(b) {
+    b.setAttribute('tabindex', '-1');
+    b.setAttribute('aria-hidden', 'true');
+  });
+
+  // sphinx-togglebutton names every button "Toggle hidden content". Name each one with
+  // the visible word (Show / Hide) and the title of the box it opens.
+  Array.prototype.forEach.call(document.querySelectorAll('button.toggle-button'), function(b) {
+    var box = b.closest('.admonition') || b.parentElement;
+    var titleEl = box && box.querySelector('.admonition-title');
+    var title = titleEl ? titleEl.textContent.replace(/\s+/g, ' ').trim() : 'hidden content';
+    function label() {
+      var open = b.getAttribute('aria-expanded') === 'true';
+      b.setAttribute('aria-label', (open ? 'Hide ' : 'Show ') + title);
+    }
+    label();
+    b.addEventListener('click', function() { setTimeout(label, 0); });
+  });
+});
+
+// ----- Printing and saving as PDF keep every solution (WCAG 1.3.1) -----
+// A closed <details> prints nothing, so open them for the print and close them after.
+window.addEventListener('beforeprint', function() {
+  Array.prototype.forEach.call(document.querySelectorAll('details:not([open])'), function(d) {
+    d.setAttribute('data-print-opened', '');
+    d.open = true;
+  });
+});
+window.addEventListener('afterprint', function() {
+  Array.prototype.forEach.call(document.querySelectorAll('details[data-print-opened]'), function(d) {
+    d.open = false;
+    d.removeAttribute('data-print-opened');
   });
 });

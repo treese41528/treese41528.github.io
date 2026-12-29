@@ -170,7 +170,7 @@ For continuous distributions with strictly increasing CDFs, the intersection is 
 
    This simulation displays three synchronized panels showing how probability density, cumulative distribution, and the inverse transform relate geometrically:
 
-   - **Left panel (PDF/PMF)**: Shows the density or mass function with the shaded area equal to :math:`u`. The x-axis marks the current :math:`F^{-1}(u)` value, showing exactly where probability accumulates.
+   - **Left panel (PDF/PMF)**: Shows the density or mass function with the shaded area equal to :math:`u` for continuous distributions; for discrete ones the shaded bars total :math:`F(F^{-1}(u)) \geq u`. The x-axis marks the current :math:`F^{-1}(u)` value, showing exactly where probability accumulates.
    - **Center panel (CDF)**: Shows :math:`F(x)` with a horizontal dashed line at height :math:`u`. The intersection point projects down to :math:`x = F^{-1}(u)`.
    - **Right panel (Inverse CDF)**: Shows :math:`F^{-1}(u)` directly as a function of :math:`u`. For discrete distributions, observe the characteristic plateaus (flat regions).
    - **Distribution selector**: Choose from *Continuous (Normal)*, *Continuous (Exponential)*, *Discrete (Poisson)*, *Discrete (Geometric)*, or *Mixed (Zero-inflated)*.
@@ -238,13 +238,13 @@ The exponential distribution is the canonical example for the inverse CDF method
    -\lambda x &= \ln(1 - u) \\
    x &= -\frac{\ln(1 - u)}{\lambda}
 
-**Simplification**: Since :math:`U` and :math:`1 - U` have the same distribution when :math:`U \sim \text{Uniform}(0, 1)`, we can use either:
+**Simplification**: Since :math:`U` and :math:`1 - U` have the same distribution when :math:`U \sim \text{Uniform}(0, 1)`, we can sample with either:
 
 .. math::
 
-   F^{-1}(u) = -\frac{\ln(1 - u)}{\lambda} \quad \text{or} \quad F^{-1}(u) = -\frac{\ln(u)}{\lambda}
+   X = F^{-1}(U) = -\frac{\ln(1 - U)}{\lambda} \qquad \text{or} \qquad X = F^{-1}(1 - U) = -\frac{\ln(U)}{\lambda}
 
-The second form saves one subtraction but requires care when :math:`u = 0` (which occurs with probability zero but may arise from floating-point edge cases).
+Both are valid samplers, but only the first is the quantile function: :math:`F^{-1}(0.95) = -\ln(0.05)/\lambda`, not :math:`-\ln(0.95)/\lambda`. The second form is *decreasing* in :math:`U`, which matters whenever you need an actual quantile, or when the same :math:`U` must drive several draws in a monotone way. It saves one subtraction, and it requires care at :math:`U = 0`, which a floating-point generator can return.
 
 .. admonition:: Example 💡 Generating Exponential Random Variables
    :class: note
@@ -271,9 +271,9 @@ The second form saves one subtraction but requires care when :math:`u = 0` (whic
           """
           Generate Exponential(rate) samples via inverse CDF.
           
-          Uses the tail-stable form X = -log(U)/rate, avoiding (1-U).
-          Since U and 1-U have the same distribution, this is equivalent
-          but provides better resolution for large X values.
+          Uses X = -log(U)/rate, which is F^{-1}(1-U). Since U and 1-U
+          have the same distribution, this samples the same distribution
+          as F^{-1}(U) = -log(1-U)/rate. U = 0 must be avoided.
           """
           u = np.asarray(u, dtype=float)
           # Guard against log(0) if the RNG can return exactly 0
@@ -340,8 +340,8 @@ Note that when :math:`k = 1`, the Weibull reduces to :math:`\text{Exponential}(1
        """
        Generate Weibull(shape, scale) samples via inverse CDF.
        
-       Uses X = scale * (-log(U))^(1/shape), the tail-stable form
-       that avoids computing (1-U).
+       Uses X = scale * (-log(U))^(1/shape), with U in place of 1-U
+       (same distribution). U = 0 must be avoided.
        """
        u = np.asarray(u, dtype=float)
        u = np.maximum(u, np.finfo(float).tiny)  # Guard against log(0)
@@ -383,7 +383,7 @@ The Pareto distribution models phenomena with "heavy tails"—situations where e
 
    F^{-1}(u) = \frac{x_m}{(1 - u)^{1/\alpha}} = x_m (1 - u)^{-1/\alpha}
 
-Since :math:`U` and :math:`1-U` have the same distribution, the tail-stable implementation uses:
+Since :math:`U` and :math:`1-U` have the same distribution, the implementation below samples with :math:`U` in place of :math:`1-U`:
 
 .. math::
 
@@ -395,9 +395,9 @@ Since :math:`U` and :math:`1-U` have the same distribution, the tail-stable impl
        """
        Generate Pareto(alpha, x_min) samples via inverse CDF.
        
-       Uses the tail-stable form X = x_min * U^(-1/alpha),
-       which avoids forming (1-U) and provides better resolution
-       for large X values.
+       Uses X = x_min * U^(-1/alpha), with U in place of 1-U
+       (same distribution, but not the quantile function).
+       U = 0 must be avoided.
        """
        u = np.asarray(u, dtype=float)
        # Guard against u=0 which would give infinity
@@ -645,7 +645,7 @@ For discrete distributions taking values :math:`x_1 < x_2 < \cdots < x_K` with p
 
 and the generalized inverse sets :math:`X = x_k` when :math:`F(x_{k-1}) < U \leq F(x_k)`, where :math:`F(x_0) = 0`.
 
-The challenge is computational: **how do we efficiently find which "step" of the CDF our uniform value :math:`U` lands on?**
+The challenge is computational: **how do we efficiently find which "step" of the CDF our uniform value** :math:`U` **lands on?**
 
 We present five algorithms with different complexity trade-offs, beginning with the simplest and progressing to constant-time methods:
 
@@ -866,9 +866,9 @@ Consider looking up a name in a physical phone book (for those who remember such
 
    \text{guess} = \text{low} + \left\lfloor \frac{U - F_{\text{low}-1}}{F_{\text{high}} - F_{\text{low}-1}} \cdot (\text{high} - \text{low}) \right\rfloor
 
-The formula asks: "What fraction of the probability range does :math:`U` represent? Map that fraction to the index range." If the CDF is perfectly linear (uniform distribution), this guess is exact, and we find the answer in one step!
+The formula asks: "What fraction of the probability range does :math:`U` represent? Map that fraction to the index range." If the CDF is perfectly linear (uniform distribution), the first guess is within one category of the answer, and the search finishes in at most two comparisons, whatever :math:`K`.
 
-For near-uniform distributions, interpolation search achieves :math:`O(\log \log K)` expected comparisons—a dramatic improvement over binary search's :math:`O(\log K)`. For :math:`K = 10^6`, this means roughly 4 comparisons instead of 20. The improvement compounds because each guess narrows the interval *multiplicatively* rather than just halving it.
+For near-uniform distributions, interpolation search achieves :math:`O(\log \log K)` expected comparisons—a dramatic improvement over binary search's :math:`O(\log K)`. For :math:`K = 10^6`, this means roughly 4 comparisons instead of 20. The improvement comes from how fast the interval shrinks: each probe cuts an interval of :math:`n` candidates to about :math:`\sqrt{n}`, so after :math:`j` probes about :math:`K^{1/2^j}` remain, which is down to 2 after :math:`\log_2 \log_2 K` probes. Binary search only halves the interval.
 
 .. figure:: https://pqyjaywwccbnqpwgeiuv.supabase.co/storage/v1/object/public/STAT%20418%20Images/assets/PartII/Chapter2/ch2_3_fig05_interpolation_search_uniform.png
    :alt: Interpolation search for uniform distribution
@@ -898,8 +898,9 @@ This formula computes what fraction of the way through the probability range our
    2. While lo < hi:
       a. ratio = (U - F[lo-1]) / (F[hi] - F[lo-1])
       b. guess = lo + floor(ratio * (hi - lo))
-      c. If U ≤ F[guess], set hi = guess
-      d. Else set lo = guess + 1
+      c. guess = max(lo, min(guess, hi - 1))
+      d. If U ≤ F[guess], set hi = guess
+      e. Else set lo = guess + 1
    3. Return lo
 
 
@@ -932,7 +933,7 @@ The lesson is broader: algorithms that exploit structure are powerful when the s
 
 **Complexity**: 
 
-- **Best case**: :math:`O(\log \log K)` for uniform or near-uniform distributions
+- **Expected**: :math:`O(\log \log K)` for near-uniform distributions; at most two comparisons when the distribution is exactly uniform
 - **Worst case**: :math:`O(K)` for highly skewed distributions (where the linear assumption fails badly)
 
 .. code-block:: python
@@ -970,8 +971,8 @@ The lesson is broader: algorithms that exploit structure are powerful when the s
                ratio = (u - self.cdf[lo - 1]) / (self.cdf[hi] - self.cdf[lo - 1])
                guess = lo + int(ratio * (hi - lo))
                
-               # Clamp guess to valid range
-               guess = max(lo, min(guess, hi))
+               # Clamp guess to [lo, hi - 1]: in range, and the interval always shrinks
+               guess = max(lo, min(guess, hi - 1))
                
                if u <= self.cdf[guess]:
                    hi = guess
@@ -1609,7 +1610,7 @@ Then :math:`X = F_{\text{cont}}^{-1}(U_{\text{cont}})`.
            u_scaled = (u[continuous_mask] - p_zero) / (1 - p_zero)
            # Guard against log(0)
            u_scaled = np.maximum(u_scaled, np.finfo(float).tiny)
-           # Apply exponential inverse CDF using tail-stable form
+           # Exponential sampler, with U in place of 1-U (same distribution)
            result[continuous_mask] = -np.log(u_scaled) / rate
 
        return result[0] if len(result) == 1 else result
@@ -1679,25 +1680,23 @@ Numerical Precision
 Several numerical issues can arise with the inverse CDF method. Understanding and mitigating them is essential for reliable implementations.
 
 .. figure:: https://pqyjaywwccbnqpwgeiuv.supabase.co/storage/v1/object/public/STAT%20418%20Images/assets/PartII/Chapter2/ch2_3_fig04_numerical_precision.png
-   :alt: Numerical precision issues in inverse CDF implementation
+   :alt: Three panels. Left, the relative error of log of one minus u rises steadily as u shrinks from 0.1 to 1e-17, reaching 100 percent, while log1p stays near 1e-16. Centre, the twelve largest values of minus log U and of minus log of one minus U coincide and stop at 36.74. Right, a text box listing three rules.
    :align: center
    :width: 100%
 
-   **Numerical Precision Issues.** Left: Two equivalent formulas for exponential sampling—:math:`-\ln(U)` and :math:`-\ln(1-U)`—behave differently at the boundaries; :math:`-\ln(U)` produces large samples for small :math:`U` without precision issues. Center: Catastrophic cancellation when computing :math:`1-U` for :math:`U` near 1; each decimal digit of precision needed consumes one of float64's ~16 available digits. Right: Explanation of why the :math:`-\ln(U)` form is preferred—it places large samples where floating point has finer resolution.
+   **Numerical Precision Issues.** Left: Relative error of ``np.log(1-u)`` and ``np.log1p(-u)`` as :math:`u \to 0`. Forming :math:`1-u` first loses about one digit for every factor of 10 in :math:`u`, while ``log1p`` stays at rounding level; for :math:`u \geq 1/2` the two agree exactly. Center: The largest exponential samples that ``rng.random()`` can produce. :math:`U` and :math:`1-U` lie on the same grid of multiples of :math:`2^{-53}`, so :math:`-\ln(U)` and :math:`-\ln(1-U)` take the same values and both stop at :math:`53\ln 2 \approx 36.7`. Right: The three rules developed below.
 
 **1. Boundary Handling**
 
-When :math:`U` is very close to 0 or 1, :math:`F^{-1}(U)` may produce extreme values or overflow. For instance, :math:`-\ln(U) \to \infty` as :math:`U \to 0`.
+When :math:`U` is very close to 0 or 1, :math:`F^{-1}(U)` may produce extreme values or overflow. For instance, :math:`-\ln(U) \to \infty` as :math:`U \to 0`, and ``rng.random()`` returns values in :math:`[0, 1)`, so it can return exactly 0.
 
-**Mitigation**: Clamp :math:`U` away from exact 0. For tail-stable forms like :math:`-\log(U)`, use the smallest positive float to maximize tail reach:
+**Mitigation**: Keep :math:`U` away from the endpoint where the formula blows up. For forms like :math:`-\log(U)`, draw :math:`U` in :math:`(0, 1]` instead of :math:`[0, 1)`:
 
 .. code-block:: python
 
    def safe_uniform(rng, size):
-       """Generate uniform values safely bounded away from 0."""
-       u = rng.random(size)
-       # Use smallest positive float to maximize tail reach
-       return np.maximum(u, np.finfo(float).tiny)
+       """Uniform values in (0, 1]: never exactly 0, so log(u) is finite."""
+       return 1.0 - rng.random(size)
 
 **2. Logarithms, (1-u), and What log1p Actually Fixes**
 
@@ -1709,25 +1708,31 @@ Many inverse CDF formulas naturally appear in the form :math:`\ln(1-u)` because 
 
 In exact arithmetic this is perfectly fine. In floating-point arithmetic there are *two* separate concerns:
 
-**(a) Cancellation in forming** :math:`1-U`. When :math:`U` is close to 1, the quantity :math:`1-U` is small, and the subtraction can lose significant digits. The function ``log1p(x)`` computes :math:`\ln(1+x)` in a way that avoids the naive, accuracy-losing evaluation of ``log(1+x)`` when ``1+x`` is close to 1. Therefore ``np.log1p(-u)`` *does* improve accuracy for :math:`\ln(1-u)` when :math:`u` is close to 1, because it avoids catastrophic cancellation in forming :math:`1-u`.
+**(a) Rounding when** :math:`U` **is close to 0.** If :math:`U` is tiny (say :math:`10^{-10}`), the number :math:`1-U` must be rounded to the nearest double near 1, where doubles are about :math:`10^{-16}` apart. Most of :math:`U`'s significant digits are lost before the logarithm is taken, so ``np.log(1-u)`` has a relative error of roughly :math:`10^{-16}/u`: about :math:`10^{-7}` at :math:`u = 10^{-10}`, and at :math:`u = 10^{-17}` it returns exactly 0. The function ``np.log1p(-u)`` computes :math:`\ln(1-u)` without forming :math:`1-u`, and keeps full accuracy (see :ref:`Appendix C <appendix-numerical-analysis>`). When :math:`U` is close to 1 there is nothing to fix: for :math:`U \geq 1/2` the subtraction :math:`1-U` is exact in floating-point arithmetic, so ``log(1-u)`` and ``log1p(-u)`` agree.
 
-**(b) Tail resolution near 1 (the bigger practical problem)**. Even if you compute :math:`\ln(1-U)` accurately via ``log1p``, sampling large exponential values requires :math:`U` extremely close to 1. But IEEE-754 doubles are *coarsely spaced* near 1. The smallest positive gap near 1 in float64 is on the order of :math:`10^{-16}`, so:
+**(b) Tail truncation (a limit of the uniform generator, not of the formula)**. NumPy's ``rng.random()`` returns multiples of :math:`2^{-53}`: the values :math:`0, 2^{-53}, 2 \cdot 2^{-53}, \ldots, 1 - 2^{-53}`. The largest value of :math:`-\ln(1-U)` is therefore
 
 .. math::
 
-   -\ln(1-U) \text{ is effectively capped around } 36\text{–}37
+   -\ln\left(2^{-53}\right) = 53 \ln 2 \approx 36.7
 
-This effectively truncates the far right tail and produces too few extreme values. This is a *representational/granularity* limitation that ``log1p`` cannot fix—it's not a cancellation issue, it's that the RNG cannot produce :math:`U` values close enough to 1.
+so exponential samples above :math:`36.7/\lambda` are never produced. The tail that is cut off has probability :math:`2^{-53} \approx 1.1 \times 10^{-16}` per draw, which is negligible in practice. ``log1p`` cannot change this. Only a uniform generator with more bits could.
 
-**Best Practice for Exponential-Type Inverses**
+**Does Writing** :math:`-\ln(U)` **Instead Help?**
 
-Because :math:`U` and :math:`1-U` have the same Uniform(0,1) distribution, rewrite the inverse in the equivalent form:
+Because :math:`U` and :math:`1-U` have the same Uniform(0,1) distribution, the reflected form
 
 .. math::
 
    X = -\frac{\ln(U)}{\lambda}
 
-Now large :math:`X` corresponds to :math:`U` near 0, where floating point has much finer resolution (and can represent much smaller positive numbers). This preserves tail behavior far better in finite-precision implementations.
+is an equally valid sampler. It is sometimes said to reach further into the tail, because doubles are much more finely spaced near 0 than near 1. With ``rng.random()`` that is not so. :math:`U` lies on the same grid of multiples of :math:`2^{-53}` as :math:`1-U`, so its smallest positive value is also :math:`2^{-53}`, and :math:`-\ln(U)` has the same cap of 36.7. The two forms produce the same set of values.
+
+The one real difference is at the endpoint. :math:`1-U` is never 0, while :math:`U` is exactly 0 with probability :math:`2^{-53}`, so the reflected form needs a guard against ``log(0)``.
+
+**Best Practice for Exponential-Type Inverses**
+
+Either form is a correct sampler. The code in this section uses the reflected form, which saves one subtraction, with a guard:
 
 .. code-block:: python
 
@@ -1735,29 +1740,32 @@ Now large :math:`X` corresponds to :math:`U` near 0, where floating point has mu
 
    def exponential_inverse_cdf(u, rate):
        """
-       Exponential(rate) via inverse CDF, tail-stable form.
-       
-       Uses X = -log(U)/rate and avoids forming (1-U).
+       Exponential(rate) sampler: X = -log(U)/rate.
+
+       This is F^{-1}(1-U), which has the same distribution as F^{-1}(U).
        """
        u = np.asarray(u, dtype=float)
-       # Guard against log(0) - use smallest positive float for max tail reach
+       # Guard against log(0): rng.random() can return exactly 0
        u = np.maximum(u, np.finfo(float).tiny)
        return -np.log(u) / rate
+
+The clamp turns that one-in-:math:`10^{16}` draw into the value :math:`708/\lambda` instead of an error. Drawing :math:`U` as ``1.0 - rng.random(n)`` avoids even that.
+
+When you need the quantile function itself, use the true inverse, ``-np.log1p(-u) / rate``. That is the case when you compute a quantile, and when the same :math:`U` must drive several draws in a monotone way, as with the antithetic variates and common random numbers of :ref:`ch2_6-variance-reduction-methods`. The true inverse needs no guard, because :math:`U < 1` always.
 
 **When log1p Is the Right Tool**
 
 Use ``log1p`` when:
 
-- You genuinely need :math:`\ln(1-u)` and cannot use the symmetry trick (e.g., certain non-exponential-type distributions)
-- You're computing logit: ``np.log(u) - np.log1p(-u)`` is more stable than ``np.log(u / (1 - u))``
-- You're evaluating log-survival terms where the survival function :math:`S(x) = 1 - F(x)` is near 1
+- You need :math:`\ln(1-u)` and :math:`u` can be small: the true inverse :math:`-\ln(1-u)/\lambda`, or a log-survival term :math:`\ln S(x) = \ln(1 - F(x))` where :math:`F(x)` is near 0
+- You're computing a logit as ``np.log(u) - np.log1p(-u)``
 
-But ``log1p(-u)`` does *not* solve the tail granularity problem—it only addresses subtraction accuracy. For distributions where you can switch from ``log(1-u)`` to ``log(u)`` by symmetry (exponential, Weibull, Pareto), the symmetry-based rewrite is the most robust solution.
+``log1p(-u)`` does *not* extend the tail. The cap of :math:`36.7/\lambda` comes from the uniform generator, and switching to :math:`-\ln(U)` does not move it either.
 
 .. admonition:: Common Pitfall ⚠️
    :class: warning
 
-   **Two distinct issues, two distinct fixes**: (1) *Cancellation* when forming :math:`1-U` for :math:`U \approx 1`—``log1p(-u)`` helps here. (2) *Tail granularity* because the RNG cannot produce :math:`U` close enough to 1—``log1p`` does **not** help here; the fix is to use :math:`-\ln(U)` so large samples correspond to small :math:`U`, where floats have finer spacing.
+   **Two distinct issues**: (1) *Rounding* when forming :math:`1-U` for :math:`U \approx 0`: ``log1p(-u)`` fixes this. (2) *Tail truncation* at :math:`53\ln 2/\lambda \approx 36.7/\lambda`, because ``rng.random()`` has 53 bits: neither ``log1p`` nor the switch to :math:`-\ln(U)` changes it, and it rarely matters (about :math:`10^{-16}` per draw). And never pass :math:`U = 0` to a logarithm.
 
 **3. CDF Evaluation Accuracy**
 
@@ -1942,8 +1950,8 @@ These exercises progressively build your understanding of the inverse CDF method
              # Generate uniform samples
              U = rng.random(n_samples)
 
-             # Apply inverse CDF: F⁻¹(u) = -ln(1-u)/λ
-             # Using -ln(U)/λ for numerical stability (U and 1-U have same distribution)
+             # Inverse CDF: F⁻¹(u) = -ln(1-u)/λ
+             # Sampling with -ln(U)/λ instead (U and 1-U have the same distribution)
              X = -np.log(U) / rate
 
              print("\nINVERSE PROBABILITY INTEGRAL TRANSFORM")
@@ -2328,17 +2336,17 @@ These exercises progressively build your understanding of the inverse CDF method
 
          1 - e^{-x^2/(2\sigma^2)} = u \implies e^{-x^2/(2\sigma^2)} = 1-u \implies x = \sigma\sqrt{-2\ln(1-u)}
 
-      Using :math:`U` instead of :math:`1-U` for numerical stability:
+      So :math:`F^{-1}(u) = \sigma\sqrt{-2\ln(1-u)}`. Since :math:`U` and :math:`1-U` have the same distribution, we can sample with :math:`U` in place of :math:`1-U`:
 
       .. math::
 
-         F^{-1}(u) = \sigma\sqrt{-2\ln(u)}
+         X = \sigma\sqrt{-2\ln(U)}
 
       **Equivalence to Weibull**: Weibull(:math:`k, \lambda`) has :math:`F^{-1}(u) = \lambda(-\ln(1-u))^{1/k}`.
 
       With :math:`k=2`: :math:`F^{-1}(u) = \lambda\sqrt{-\ln(1-u)}`
 
-      Comparing: Rayleigh gives :math:`\sigma\sqrt{-2\ln(u)}`, Weibull gives :math:`\lambda\sqrt{-\ln(u)}`.
+      Comparing: Rayleigh gives :math:`\sigma\sqrt{-2\ln(1-u)}`, Weibull gives :math:`\lambda\sqrt{-\ln(1-u)}`.
 
       These match when :math:`\lambda = \sigma\sqrt{2}`.
 
@@ -2348,7 +2356,7 @@ These exercises progressively build your understanding of the inverse CDF method
              """
              Generate Rayleigh(sigma) samples via inverse CDF.
 
-             F⁻¹(u) = σ·sqrt(-2·ln(U))
+             X = σ·sqrt(-2·ln(U)), which is F⁻¹(1-U)
              """
              u = np.asarray(u, dtype=float)
              u = np.maximum(u, np.finfo(float).tiny)
@@ -2362,7 +2370,7 @@ These exercises progressively build your understanding of the inverse CDF method
          # Compare to Weibull(k=2, λ=σ√2)
          X_weibull = stats.weibull_min.rvs(c=2, scale=sigma*np.sqrt(2), size=n_samples, random_state=42)
 
-         print("\nRAYLEIGH DISTRIBUTION: F⁻¹(u) = σ·√(-2·ln(u))")
+         print("\nRAYLEIGH DISTRIBUTION: X = σ·√(-2·ln(U))")
          print("=" * 55)
          print(f"Parameters: σ = {sigma}")
          print()
@@ -2377,7 +2385,7 @@ These exercises progressively build your understanding of the inverse CDF method
 
       .. code-block:: text
 
-         RAYLEIGH DISTRIBUTION: F⁻¹(u) = σ·√(-2·ln(u))
+         RAYLEIGH DISTRIBUTION: X = σ·√(-2·ln(U))
          =======================================================
          Parameters: σ = 2.0
 
@@ -3067,16 +3075,16 @@ These exercises progressively build your understanding of the inverse CDF method
 
    b. **Spike-and-slab**: Implement a distribution that places mass :math:`p_0 = 0.5` at exactly 0, and mass :math:`1-p_0` on :math:`\mathcal{N}(0, 1)`. This is a common prior in Bayesian variable selection.
 
-   c. **Numerical precision**: For the exponential inverse CDF :math:`X = -\ln(U)/\lambda`, explore what happens when :math:`U` is very close to 0 or 1:
-      
-      - Generate the smallest positive float ``np.finfo(float).tiny``
-      - Compute :math:`F^{-1}(10^{-300})` and :math:`F^{-1}(1 - 10^{-15})`
-      - What is the largest :math:`X` value your sampler can produce?
+   c. **Numerical precision**: For the exponential sampler :math:`X = -\ln(U)/\lambda`, explore what happens when :math:`U` is very close to 0 or 1:
+
+      - Evaluate :math:`X` at ``np.finfo(float).tiny`` (the smallest positive normal float), at :math:`U = 10^{-300}`, and at :math:`U = 1 - 10^{-15}`
+      - What are the smallest positive value and the largest value that ``rng.random()`` can return?
+      - What is the largest :math:`X` value your sampler can actually produce? Is it any different for :math:`X = -\ln(1-U)/\lambda`?
 
    d. **Robust implementation**: Create a function ``robust_exponential_sample`` that handles edge cases:
-      
-      - Guards against ``log(0)``
-      - Uses the numerically stable form :math:`-\ln(U)` instead of :math:`-\ln(1-U)`
+
+      - Never passes 0 to ``log``
+      - Agrees with the direct form :math:`-\ln(1-U)/\lambda` (compare the two)
       - Produces the correct tail behavior for rare events
 
    .. dropdown:: Solution
@@ -3224,50 +3232,58 @@ These exercises progressively build your understanding of the inverse CDF method
       .. code-block:: python
 
          def explore_numerical_limits():
-             """Explore numerical limits of inverse CDF."""
+             """Explore numerical limits of the exponential sampler X = -ln(U)."""
              print("\nNUMERICAL PRECISION EXPLORATION")
              print("=" * 60)
 
              # Key constants
              tiny = np.finfo(float).tiny  # ~2.2e-308
              eps = np.finfo(float).eps    # ~2.2e-16
+             grid = 2.0 ** -53            # rng.random() returns multiples of this
 
              print(f"Smallest positive float (tiny): {tiny}")
              print(f"Machine epsilon: {eps}")
+             print(f"Spacing of rng.random() values (2^-53): {grid}")
              print()
 
-             # Exponential inverse CDF: X = -ln(U)
-             lam = 1.0
-
-             # What happens at extremes?
+             # What does the formula X = -ln(U) return at extreme arguments? (λ = 1)
              test_values = [
                  ('tiny', tiny),
                  ('1e-300', 1e-300),
                  ('1e-100', 1e-100),
                  ('1e-15', 1e-15),
+                 ('2^-53', grid),
                  ('0.5', 0.5),
-                 ('1 - eps', 1 - eps),
-                 ('1 - tiny', 1 - tiny),
+                 ('1 - 1e-15', 1 - 1e-15),
+                 ('1 - 2^-53', 1 - grid),
              ]
 
-             print(f"{'U value':<15} {'X = -ln(U)':>20} {'Notes':<30}")
+             print(f"{'U value':<15} {'X = -ln(U)':>15}   {'Notes':<30}")
              print("-" * 70)
 
              for name, u in test_values:
-                 x = -np.log(u) / lam
-                 if u < 1e-10:
-                     note = "Large X (rare event)"
-                 elif u > 1 - 1e-10:
-                     note = "Small X (common event)"
+                 x = -np.log(u)
+                 if u < grid:
+                     note = "rng.random() cannot return this U"
+                 elif u == grid:
+                     note = "smallest positive draw"
+                 elif u == 1 - grid:
+                     note = "largest draw"
                  else:
                      note = ""
-                 print(f"{name:<15} {x:>20.4f} {note:<30}")
+                 print(f"{name:<15} {x:>15.6g}   {note:<30}")
+
+             # What can the sampler actually produce?
+             U = np.random.default_rng(42).random(1_000_000)
+             on_grid = np.all(U * 2.0**53 == np.floor(U * 2.0**53))
 
              print()
              print("Key observations:")
-             print(f"  - Max X from U=tiny: {-np.log(tiny):.1f}")
-             print(f"  - U = 1-eps gives X = {-np.log(1-eps):.2e}")
-             print(f"  - log(1-eps) ≈ -eps for small eps")
+             print(f"  - 1,000,000 draws are all multiples of 2^-53: {on_grid}")
+             print(f"  - Largest X from -ln(U),   at U = 2^-53:     {-np.log(grid):.4f}")
+             print(f"  - Largest X from -ln(1-U), at U = 1 - 2^-53: {-np.log1p(-(1 - grid)):.4f}")
+             print(f"  - Probability of an X beyond that: {np.exp(-53 * np.log(2)):.2e}")
+             print(f"  - If U = 0 is clamped to tiny, X = {-np.log(tiny):.1f}: an artefact")
 
          explore_numerical_limits()
 
@@ -3277,21 +3293,27 @@ These exercises progressively build your understanding of the inverse CDF method
          ============================================================
          Smallest positive float (tiny): 2.2250738585072014e-308
          Machine epsilon: 2.220446049250313e-16
+         Spacing of rng.random() values (2^-53): 1.1102230246251565e-16
 
-         U value                   X = -ln(U) Notes
+         U value              X = -ln(U)   Notes
          ----------------------------------------------------------------------
-         tiny                        708.3964 Large X (rare event)
-         1e-300                      690.7755 Large X (rare event)
-         1e-100                      230.2585 Large X (rare event)
-         1e-15                        34.5388 Large X (rare event)
-         0.5                           0.6931
-         1 - eps                       0.0000 Small X (common event)
-         1 - tiny                     -0.0000 Small X (common event)
+         tiny                    708.396   rng.random() cannot return this U
+         1e-300                  690.776   rng.random() cannot return this U
+         1e-100                  230.259   rng.random() cannot return this U
+         1e-15                   34.5388
+         2^-53                   36.7368   smallest positive draw
+         0.5                    0.693147
+         1 - 1e-15           9.99201e-16
+         1 - 2^-53           1.11022e-16   largest draw
 
          Key observations:
-           - Max X from U=tiny: 708.4
-           - U = 1-eps gives X = 2.22e-16
-           - log(1-eps) ≈ -eps for small eps
+           - 1,000,000 draws are all multiples of 2^-53: True
+           - Largest X from -ln(U),   at U = 2^-53:     36.7368
+           - Largest X from -ln(1-U), at U = 1 - 2^-53: 36.7368
+           - Probability of an X beyond that: 1.11e-16
+           - If U = 0 is clamped to tiny, X = 708.4: an artefact
+
+      The formula returns 708.4 at ``tiny`` and 690.8 at :math:`10^{-300}`, but ``rng.random()`` never returns those arguments: its smallest positive value is :math:`2^{-53} \approx 1.1 \times 10^{-16}`. The largest sample the generator can produce is therefore :math:`53\ln 2/\lambda \approx 36.7/\lambda`, and it is the same for :math:`-\ln(1-U)`, because :math:`1-U` lies on the same grid.
 
       **Part (d): Robust Implementation**
 
@@ -3299,49 +3321,38 @@ These exercises progressively build your understanding of the inverse CDF method
 
          def robust_exponential_sample(n_samples, rate, seed=None):
              """
-             Numerically robust exponential sampling.
+             Exponential sampling with X = -ln(U)/λ that never calls log(0).
 
-             Uses X = -ln(U)/λ (not -ln(1-U)/λ) because:
-             1. U and 1-U have the same distribution
-             2. Small U → large X (rare events)
-             3. U has more precision near 0 than near 1
-
-             Guards against log(0) by clamping U away from 0.
+             rng.random() returns values in [0, 1), so it can return exactly 0.
+             1 - rng.random() lies in (0, 1] and has the same Uniform(0,1)
+             distribution, so log(U) is always finite.
              """
              rng = np.random.default_rng(seed)
+             U = 1.0 - rng.random(n_samples)    # in (0, 1]: never 0
+             return -np.log(U) / rate
 
-             U = rng.random(n_samples)
-
-             # Clamp away from 0 to avoid log(0) = -inf
-             # Use tiny, not eps, to preserve tail resolution
-             U = np.maximum(U, np.finfo(float).tiny)
-
-             # Inverse CDF
-             X = -np.log(U) / rate
-
-             return X
-
-         # Compare naive vs robust
-         def naive_exponential_sample(n_samples, rate, seed=None):
-             """Naive implementation that can fail."""
+         # Compare with the direct form
+         def direct_exponential_sample(n_samples, rate, seed=None):
+             """The direct form X = -ln(1-U)/λ. Here 1-U is never 0: no guard needed."""
              rng = np.random.default_rng(seed)
              U = rng.random(n_samples)
-             return -np.log(1 - U) / rate  # Can give inf when U ≈ 1
+             return -np.log1p(-U) / rate        # log1p keeps accuracy for small U
 
-         print("\nROBUST VS NAIVE IMPLEMENTATION")
+         print("\nROBUST VS DIRECT IMPLEMENTATION")
          print("=" * 50)
 
          rate = 1.0
          n_samples = 1_000_000
 
          X_robust = robust_exponential_sample(n_samples, rate, seed=42)
-         X_naive = naive_exponential_sample(n_samples, rate, seed=42)
+         X_direct = direct_exponential_sample(n_samples, rate, seed=42)
 
-         print(f"{'Statistic':<20} {'Robust':>15} {'Naive':>15}")
+         print(f"{'Statistic':<20} {'Robust':>15} {'Direct':>15}")
          print("-" * 55)
-         print(f"{'Mean':<20} {np.mean(X_robust):>15.4f} {np.mean(X_naive):>15.4f}")
-         print(f"{'Max':<20} {np.max(X_robust):>15.4f} {np.max(X_naive):>15.4f}")
-         print(f"{'# inf values':<20} {np.sum(np.isinf(X_robust)):>15} {np.sum(np.isinf(X_naive)):>15}")
+         print(f"{'Mean':<20} {np.mean(X_robust):>15.4f} {np.mean(X_direct):>15.4f}")
+         print(f"{'Max':<20} {np.max(X_robust):>15.4f} {np.max(X_direct):>15.4f}")
+         print(f"{'# inf values':<20} {np.sum(np.isinf(X_robust)):>15} {np.sum(np.isinf(X_direct)):>15}")
+         print(f"Largest difference between the two: {np.max(np.abs(X_robust - X_direct)):.1e}")
 
          # Tail behavior test
          print("\nTail behavior (P(X > x) empirical vs theory):")
@@ -3354,20 +3365,23 @@ These exercises progressively build your understanding of the inverse CDF method
 
       .. code-block:: text
 
-         ROBUST VS NAIVE IMPLEMENTATION
+         ROBUST VS DIRECT IMPLEMENTATION
          ==================================================
-         Statistic                     Robust           Naive
+         Statistic                     Robust          Direct
          -------------------------------------------------------
-         Mean                          0.9997          1.0002
-         Max                          15.8949         15.0785
+         Mean                          1.0002          1.0002
+         Max                          15.0785         15.0785
          # inf values                       0               0
+         Largest difference between the two: 1.8e-15
 
          Tail behavior (P(X > x) empirical vs theory):
          x                Robust       Theory
          -----------------------------------
-         5              0.006838     0.006738
-         10             0.000045     0.000045
+         5              0.006720     0.006738
+         10             0.000049     0.000045
          15             0.000001     0.000000
+
+      With the same seed the two samplers return the same numbers, to within rounding. Reflecting :math:`U` and keeping it away from 0 is the direct form under another name. It is not a different, more accurate method.
 
       **Key Insights:**
 
@@ -3375,9 +3389,9 @@ These exercises progressively build your understanding of the inverse CDF method
 
       2. **Spike-and-slab**: Point masses and continuous components coexist naturally—decide which component first, then sample.
 
-      3. **Numerical precision**: The largest exponential sample possible is :math:`-\ln(\text{tiny})/\lambda \approx 708/\lambda`. Using :math:`-\ln(U)` instead of :math:`-\ln(1-U)` maps rare events (small :math:`U`) to large :math:`X` with better precision.
+      3. **Numerical precision**: ``rng.random()`` returns multiples of :math:`2^{-53}`, so the largest exponential sample that either form can produce is :math:`53\ln 2/\lambda \approx 36.7/\lambda`, and the tail beyond it has probability about :math:`10^{-16}`. The value :math:`-\ln(\text{tiny})/\lambda \approx 708/\lambda` is what the *formula* returns at the smallest float. A sampler reaches it only when :math:`U = 0` is clamped to ``tiny``, which is an artefact and not a rare event.
 
-      4. **Robust implementation**: Always clamp :math:`U` away from 0 to avoid ``log(0) = -inf``. The robust form gives better tail coverage for rare event simulation.
+      4. **Robust implementation**: Never pass 0 to a logarithm. Use :math:`-\ln(1-U)`, computed as ``-np.log1p(-U)``, which is safe because :math:`U < 1`; or use :math:`-\ln(U)` with :math:`U` drawn in :math:`(0, 1]`. The two give the same samples.
 
 
 .. admonition:: Exercise 6: Building a Complete Distribution Sampler
@@ -3491,22 +3505,28 @@ These exercises progressively build your understanding of the inverse CDF method
                      self.prob[remaining] = 1.0
 
              def _continuous_inverse_cdf(self, u):
-                 """Compute inverse CDF for continuous distributions."""
+                 """
+                 Inverse CDF (quantile function) for continuous distributions.
+
+                 These are the true inverses F^{-1}(u), increasing in u, so
+                 quantile(u) and sample() can share them. log1p(-u) computes
+                 ln(1-u) accurately when u is small.
+                 """
                  u = np.clip(u, np.finfo(float).tiny, 1 - np.finfo(float).tiny)
 
                  if self.dist_type == 'exponential':
                      rate = self.params.get('rate', 1.0)
-                     return -np.log(u) / rate
+                     return -np.log1p(-u) / rate
 
                  elif self.dist_type == 'weibull':
                      shape = self.params.get('shape', 1.0)
                      scale = self.params.get('scale', 1.0)
-                     return scale * (-np.log(u)) ** (1 / shape)
+                     return scale * (-np.log1p(-u)) ** (1 / shape)
 
                  elif self.dist_type == 'pareto':
                      alpha = self.params.get('alpha', 1.0)
                      x_min = self.params.get('x_min', 1.0)
-                     return x_min * u ** (-1 / alpha)
+                     return x_min * (1 - u) ** (-1 / alpha)
 
                  elif self.dist_type == 'logistic':
                      mu = self.params.get('mu', 0.0)
@@ -3525,7 +3545,7 @@ These exercises progressively build your understanding of the inverse CDF method
 
                  elif self.dist_type == 'rayleigh':
                      sigma = self.params.get('sigma', 1.0)
-                     return sigma * np.sqrt(-2 * np.log(u))
+                     return sigma * np.sqrt(-2 * np.log1p(-u))
 
              def sample(self, n_samples=1, seed=None):
                  """Generate samples."""
@@ -3606,6 +3626,21 @@ These exercises progressively build your understanding of the inverse CDF method
 
                  print(f"{name:<20} {our_mean:>12.4f} {scipy_mean:>12.4f} {p_val:>12.4f}")
 
+             # quantile() must agree with scipy's ppf
+             quantile_tests = continuous_tests + [
+                 ('pareto', {'alpha': 2.5, 'x_min': 1}, stats.pareto(2.5, scale=1)),
+                 ('rayleigh', {'sigma': 1}, stats.rayleigh(scale=1)),
+             ]
+
+             print("\nQUANTILES AT u = 0.95:")
+             print("-" * 65)
+             print(f"{'Distribution':<20} {'quantile(0.95)':>15} {'scipy ppf':>12}")
+             print("-" * 65)
+
+             for name, params, scipy_dist in quantile_tests:
+                 q = UniversalSampler(name, **params).quantile(0.95)
+                 print(f"{name:<20} {q:>15.4f} {scipy_dist.ppf(0.95):>12.4f}")
+
              # Test discrete distribution
              print("\nDISCRETE DISTRIBUTION:")
              print("-" * 65)
@@ -3672,10 +3707,21 @@ These exercises progressively build your understanding of the inverse CDF method
          -----------------------------------------------------------------
          Distribution             Our Mean   Scipy Mean    K-S p-val
          -----------------------------------------------------------------
-         exponential                0.4996       0.4980       0.3313
-         weibull                    0.8856       0.8849       0.3313
+         exponential                0.5007       0.4980       0.3313
+         weibull                    0.8870       0.8849       0.3313
          logistic                   1.0042       0.9903       0.3313
          cauchy                     0.0077       0.0020       0.3313
+
+         QUANTILES AT u = 0.95:
+         -----------------------------------------------------------------
+         Distribution          quantile(0.95)    scipy ppf
+         -----------------------------------------------------------------
+         exponential                   1.4979       1.4979
+         weibull                       1.7308       1.7308
+         logistic                      6.8889       6.8889
+         cauchy                        6.3138       6.3138
+         pareto                        3.3145       3.3145
+         rayleigh                      2.4477       2.4477
 
          DISCRETE DISTRIBUTION:
          -----------------------------------------------------------------
@@ -3708,7 +3754,7 @@ These exercises progressively build your understanding of the inverse CDF method
 
       4. **Extensibility**: Adding new distributions requires only implementing the inverse CDF formula.
 
-      5. **Validation strategy**: K-S tests against scipy distributions verify correctness without needing ground truth.
+      5. **Validation strategy**: K-S tests against scipy distributions verify the samples without needing ground truth. They cannot check ``quantile(u)``: a sampler built on :math:`F^{-1}(1-U)` passes the same K-S test as one built on :math:`F^{-1}(U)`. Comparing ``quantile(0.95)`` with scipy's ``ppf(0.95)`` checks the inverse itself.
 
 
 Lessons from the Exercises
@@ -3752,7 +3798,7 @@ For **discrete distributions**, we developed a hierarchy of five algorithms:
 
 For **mixed distributions**, the inverse CDF handles point masses and continuous components naturally by partitioning the uniform range.
 
-**Numerical precision** demands attention: for exponential-type inverses, use :math:`-\ln(U)` rather than :math:`-\ln(1-U)` to preserve tail resolution; clamp uniforms away from boundaries; and respect the limitations of floating-point arithmetic.
+**Numerical precision** demands attention: :math:`-\ln(U)` and :math:`-\ln(1-U)` are equivalent samplers, and with 53-bit uniforms both stop at :math:`36.7/\lambda`; use ``log1p(-u)`` when you need :math:`\ln(1-u)` for small :math:`u`; never pass :math:`U = 0` to a logarithm; and respect the limitations of floating-point arithmetic.
 
 Most importantly, we identified **when the method fails**: distributions without closed-form inverses (normals), multivariate distributions (need conditional decomposition), and implicitly defined distributions (need MCMC).
 
@@ -3777,7 +3823,7 @@ Together with the inverse CDF method, these techniques form a complete toolkit f
 
    3. **Discrete distributions**: Five algorithms with different trade-offs: linear search :math:`O(K)`, binary search :math:`O(\log K)`, interpolation search :math:`O(\log \log K)` for uniform distributions, exponential doubling :math:`O(\log k)` for head-heavy distributions, and the alias method :math:`O(1)` after :math:`O(K)` setup. Choose based on distribution shape, size :math:`K`, and number of samples.
 
-   4. **Numerical precision**: For exponential-type inverses, use :math:`-\ln(U)` rather than :math:`-\ln(1-U)` so large samples correspond to :math:`U \approx 0` where floating point has finer resolution. Guard against ``log(0)`` with ``np.maximum(u, np.finfo(float).tiny)``.
+   4. **Numerical precision**: :math:`-\ln(U)` and :math:`-\ln(1-U)` are equivalent samplers, but only :math:`-\ln(1-U)` is the quantile function. Use ``np.log1p(-u)`` when you need :math:`\ln(1-u)` for small :math:`u`. Never pass :math:`U = 0` to a logarithm: ``-np.log1p(-u)`` is always safe, and :math:`-\ln(U)` needs :math:`U` drawn in :math:`(0, 1]` or a guard such as ``np.maximum(u, np.finfo(float).tiny)``.
 
    5. **Method selection**: Use inverse CDF for tractable inverses and custom discrete distributions. Use Box-Muller for normals, rejection sampling for complex densities, MCMC for implicit distributions.
 

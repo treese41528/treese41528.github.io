@@ -109,7 +109,7 @@
     <option value="2">(2, -1)</option>
     <option value="3">(-2, 3)</option>
   </select>
-  <button class="btn" id="btn-sep" title="Toggle separable data">Separable</button>
+  <button class="btn" id="btn-sep" title="Generate data with the two classes far apart (usually, not always, separable)">Generate separable data</button>
   <button class="btn" id="btn-regen">&#x21BB;</button>
   <div class="sep"></div>
   <input type="checkbox" id="chk-gd" checked style="margin:0 2px;" aria-label="Show gradient descent path">
@@ -326,11 +326,23 @@ function randn(rng){let u,v;do{u=rng();}while(u===0);v=rng();return Math.sqrt(-2
 
 const TRUE_B=[1.5,-1.0];
 let seed=418;
-let separable=false;
+let separable=false;   // the toggle: how the data are generated
+let sepNow=false;      // whether the CURRENT data are completely separable (tested in init)
 
 function sig(z){return z>20?1:z<-20?0:1/(1+Math.exp(-z));}
 function loglik(X,y,b){let s=0;for(let i=0;i<y.length;i++){const e=X[i][0]*b[0]+X[i][1]*b[1];const p=sig(e);s+=y[i]*Math.log(p+1e-15)+(1-y[i])*Math.log(1-p+1e-15);}return s;}
 function inv2(M){const d=M[0][0]*M[1][1]-M[0][1]*M[1][0];if(Math.abs(d)<1e-20)return null;return[[M[1][1]/d,-M[0][1]/d],[-M[1][0]/d,M[0][0]/d]];}
+
+// Complete separation by a line through the origin (the model has no intercept):
+// with s_i = +1 for y_i = 1 and -1 for y_i = 0, the data are separable exactly when all
+// the points s_i x_i lie in one open half-plane, i.e. their directions leave an angular
+// gap wider than pi. Then some beta has s_i x_i'beta > 0 for every i and no MLE exists.
+function separableThroughOrigin(X,y){
+  const a=X.map((x,i)=>{const s=y[i]?1:-1;return Math.atan2(s*x[1],s*x[0]);}).sort((p,q)=>p-q);
+  let gap=a[0]+2*Math.PI-a[a.length-1];
+  for(let i=1;i<a.length;i++)gap=Math.max(gap,a[i]-a[i-1]);
+  return gap>Math.PI;
+}
 
 let X=[],y=[],n=20;
 
@@ -339,7 +351,7 @@ function genData(){
   n=parseInt(document.getElementById('n-sel').value);
   X=[];y=[];
   if(separable){
-    // generate perfectly separable data: shift class means apart
+    // shift the class means apart: usually, not always, separable (init() tests the data)
     for(let i=0;i<n;i++){
       const cls=i<n/2?1:0;
       let x1,x2;
@@ -370,7 +382,7 @@ function runIRLS(){
   const si=parseInt(document.getElementById('start-sel').value);
   let b=STARTS[si].slice();
   irlsPath=[];
-  const maxIter=separable?20:30;
+  const maxIter=sepNow?20:30;
   for(let t=0;t<maxIter;t++){
     const eta=X.map(xi=>xi[0]*b[0]+xi[1]*b[1]);
     const mu=eta.map(e=>sig(e));
@@ -390,22 +402,25 @@ function runIRLS(){
     const lam1=(tr+disc)/2, lam2=(tr-disc)/2;
     const condNum=lam2>1e-20?lam1/lam2:Infinity;
     irlsPath.push({beta:b.slice(),ll:loglik(X,y,b),eta,mu,w,w_raw,z,score:sc.slice(),gradNorm:gn,XtWX:M,condNum,n_thresholded});
-    if(t>0&&gn<1e-10&&!separable)break;
+    if(t>0&&gn<1e-10&&!sepNow)break;
     let XtWz=[0,0];
     for(let i=0;i<n;i++){XtWz[0]+=X[i][0]*w[i]*z[i];XtWz[1]+=X[i][1]*w[i]*z[i];}
     const inv=inv2(M);
     if(!inv)break;
     const nb=[inv[0][0]*XtWz[0]+inv[0][1]*XtWz[1],inv[1][0]*XtWz[0]+inv[1][1]*XtWz[1]];
-    // cap step magnitude in all cases to keep visualization sane
-    // (a divergent/overshooting start with full undamped Newton would otherwise
-    //  blow beta up to ~1e6 and auto-scale the parameter plot into an unreadable speck)
-    const stepMag=Math.sqrt((nb[0]-b[0])**2+(nb[1]-b[1])**2);
-    if(stepMag>10){
-      const scale=10/stepMag;
-      b=[b[0]+scale*(nb[0]-b[0]),b[1]+scale*(nb[1]-b[1])];
-    } else {
-      b=nb;
-    }
+    // Safeguarded step. A full IRLS (Newton) step can overshoot and LOWER the
+    // log-likelihood, even though it is concave. So: cap the step length at 10 (which
+    // keeps the parameter plot readable), then halve the step until the log-likelihood
+    // does not go down. Capping alone is not enough: it can lock into a two-point cycle.
+    const ll0=loglik(X,y,b);
+    const d=[nb[0]-b[0],nb[1]-b[1]], len=Math.hypot(d[0],d[1]);
+    let s=len>10?10/len:1;
+    let cand=[b[0]+s*d[0],b[1]+s*d[1]];
+    const tol=1e-9*(1+Math.abs(ll0));
+    for(let h=0;h<30&&loglik(X,y,cand)<ll0-tol;h++){s/=2;cand=[b[0]+s*d[0],b[1]+s*d[1]];}
+    irlsPath[irlsPath.length-1].stepFactor=s;      // 1 = the full WLS step was taken
+    irlsPath[irlsPath.length-1].wls=nb.slice();    // the undamped WLS solution
+    b=cand;
   }
 }
 
@@ -669,8 +684,8 @@ function drawLL(step){
     ctx.fillStyle='rgba(255,255,255,0.65)';ctx.font=fBold;
     ctx.textAlign='left';ctx.fillText(i,sx+7,sy-4);
   }
-  // MLE
-  if(!separable){
+  // MLE (drawn only when one exists)
+  if(!sepNow){
     ctx.beginPath();ctx.arc(toSx(mle[0]),toSy(mle[1]),6,0,Math.PI*2);
     ctx.fillStyle='#d29922';ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.stroke();
   }
@@ -768,7 +783,7 @@ function drawConv(step){
   const pad={l:48,r:15,t:15,b:30};
   const pw=w-pad.l-pad.r,ph=h-pad.t-pad.b;
 
-  const refB=separable?irlsPath[irlsPath.length-1].beta:mle;
+  const refB=sepNow?irlsPath[irlsPath.length-1].beta:mle;
 
   // IRLS errors
   const irlsErr=irlsPath.map(s=>Math.sqrt((s.beta[0]-refB[0])**2+(s.beta[1]-refB[1])**2));
@@ -866,7 +881,7 @@ function drawConv(step){
   ctx.fillStyle='#8b949e';ctx.font=fLabel;
   ctx.textAlign='center';ctx.fillText('Iteration (log scale)',pad.l+pw/2,pad.t+ph+16);
   ctx.save();ctx.translate(11,pad.t+ph/2);ctx.rotate(-Math.PI/2);ctx.textAlign='center';
-  ctx.fillText('log\u2081\u2080 \u2016\u03B2 \u2212 '+(separable?'\u03B2\u209B':'MLE')+'\u2016',0,0);
+  ctx.fillText('log\u2081\u2080 \u2016\u03B2 \u2212 '+(sepNow?'\u03B2\u209B':'MLE')+'\u2016',0,0);
   ctx.restore();
 }
 
@@ -881,7 +896,7 @@ function updateMetrics(step){
     <div class="mc"><div class="mc-label">${km('\\beta_2')}</div><div class="mc-val" style="color:var(--blue)">${st.beta[1].toFixed(5)}</div></div>
     <div class="mc"><div class="mc-label">${km('\\ell(\\boldsymbol{\\beta})')}</div><div class="mc-val" style="color:var(--green)">${st.ll.toFixed(4)}</div></div>
     <div class="mc"><div class="mc-label">${km('\\|\\nabla\\ell\\|')}</div><div class="mc-val" style="color:var(--amber)">${st.gradNorm.toExponential(2)}</div></div>
-    <div class="mc"><div class="mc-label">${separable?'||&beta;||':'||&beta;\u2212MLE||'}</div><div class="mc-val" style="color:var(--amber)">${separable?Math.sqrt(st.beta[0]**2+st.beta[1]**2).toFixed(3):err.toExponential(2)}</div></div>
+    <div class="mc"><div class="mc-label">${sepNow?'||&beta;||':'||&beta;\u2212MLE||'}</div><div class="mc-val" style="color:var(--amber)">${sepNow?Math.sqrt(st.beta[0]**2+st.beta[1]**2).toFixed(3):err.toExponential(2)}</div></div>
     <div class="mc"><div class="mc-label">Accuracy</div><div class="mc-val" style="color:var(--${acc>=0.8?'green':acc>=0.6?'amber':'red'})">${(100*acc).toFixed(0)}%</div></div>
     <div class="mc"><div class="mc-label">min w<sub>i</sub></div><div class="mc-val" style="color:${minW<0.01?'var(--red)':'var(--tx)'}">${minW.toExponential(2)}</div></div>
     <div class="mc"><div class="mc-label">cond(X<sup>T</sup>WX)</div><div class="mc-val" style="color:${st.condNum>1e6?'var(--red)':st.condNum>1e3?'var(--amber)':'var(--tx)'}">${st.condNum>1e15?'\u221E':st.condNum.toExponential(2)}</div></div>
@@ -908,6 +923,7 @@ function updateFormulas(step){
       <div class="math-row" style="font-size:12px;color:var(--tx2)">Update ${km(`t=${step-1} \\to t=${step}`)}: Solve ${km('(\\mathbf{X}^\\top\\!\\mathbf{W}\\mathbf{X})\\boldsymbol{\\beta}^{(t+1)} = \\mathbf{X}^\\top\\!\\mathbf{W}\\mathbf{z}')}</div>
       <div class="math-row">${kd(`\\mathbf{X}^\\top\\!\\mathbf{W}^{(${step-1})}\\mathbf{X} = \\begin{pmatrix} ${M[0][0].toFixed(4)} & ${M[0][1].toFixed(4)} \\\\ ${M[1][0].toFixed(4)} & ${M[1][1].toFixed(4)} \\end{pmatrix}`)}</div>
       ${invM?`<div class="math-row">${kd(`(\\mathbf{X}^\\top\\!\\mathbf{W}\\mathbf{X})^{-1} = \\begin{pmatrix} ${invM[0][0].toFixed(5)} & ${invM[0][1].toFixed(5)} \\\\ ${invM[1][0].toFixed(5)} & ${invM[1][1].toFixed(5)} \\end{pmatrix}`)}</div>`:''}
+      ${prev.stepFactor!==undefined&&prev.stepFactor<1?`<div class="math-row" style="font-size:12px;color:var(--amber)">The full WLS solution ${km(`\\boldsymbol{\\beta}_{\\text{WLS}} = (${prev.wls[0].toFixed(3)},\\,${prev.wls[1].toFixed(3)})^\\top`)} would overshoot, so the step is shortened: ${km(`\\boldsymbol{\\beta}^{(${step})} = \\boldsymbol{\\beta}^{(${step-1})} + s\\,(\\boldsymbol{\\beta}_{\\text{WLS}} - \\boldsymbol{\\beta}^{(${step-1})})`)} with ${km(`s = ${prev.stepFactor.toPrecision(3)}`)} (step-halving until ${km('\\ell')} does not decrease).</div>`:''}
       <div class="math-row">${kd(`\\boldsymbol{\\beta}^{(${step})} = \\begin{pmatrix} ${st.beta[0].toFixed(6)} \\\\ ${st.beta[1].toFixed(6)} \\end{pmatrix}`)}</div>
       <div class="math-row">${km(`\\ell = ${st.ll.toFixed(6)}`)}, &ensp;
         ${km(`\\Delta\\ell = ${(st.ll-prev.ll).toExponential(3)}`)}, &ensp;
@@ -968,8 +984,8 @@ function updateStability(step){
     issues.push(`<span style="color:var(--red)">${st.n_thresholded} of ${n} weights</span> hit the 10<sup>\u221212</sup> floor (true w<sub>i</sub> = ${minW.toExponential(2)}). The JS silently replaces these to avoid division by zero \u2014 in Python, you would detect this via <code style="color:var(--blue)">np.linalg.cond(XtWX)</code> and switch to penalized likelihood.`);
   if(st.condNum>1e6)
     issues.push(`cond(X<sup>T</sup>WX) = <span style="color:var(--red)">${st.condNum>1e15?'\u221E':st.condNum.toExponential(2)}</span>. The information matrix is nearly singular \u2014 the solve step amplifies rounding errors by this factor. With <code style="color:var(--blue)">np.linalg.solve</code> and partial pivoting this is manageable up to ~10<sup>15</sup>; with explicit inversion it fails much sooner.`);
-  if(Math.sqrt(st.beta[0]**2+st.beta[1]**2)>10&&separable)
-    issues.push(`\u2016\u03B2\u2016 = ${Math.sqrt(st.beta[0]**2+st.beta[1]**2).toFixed(1)} and growing. The MLE does not exist in finite parameter space \u2014 \u03B2 diverges along the separating hyperplane normal. The likelihood approaches 0 (perfect classification) asymptotically but never reaches it.`);
+  if(Math.sqrt(st.beta[0]**2+st.beta[1]**2)>10&&sepNow)
+    issues.push(`\u2016\u03B2\u2016 = ${Math.sqrt(st.beta[0]**2+st.beta[1]**2).toFixed(1)} and growing. The MLE does not exist in finite parameter space \u2014 \u03B2 diverges along the separating hyperplane normal. The log-likelihood increases toward 0 (the likelihood toward 1, perfect classification) but never reaches it, so no finite \u03B2 maximises it.`);
   if(issues.length>0){
     el.style.display='block';
     msg.innerHTML=issues.map(s=>'<div style="margin-bottom:6px;">\u26A0\uFE0F '+s+'</div>').join('');
@@ -991,12 +1007,13 @@ function render(){
 
 function init(){
   genData();
+  sepNow=separableThroughOrigin(X,y);
   mle=computeMLE();
   computeAlphaCrit();
   runIRLS();runGD();
   currentStep=0;
   document.getElementById('iter-slider').max=irlsPath.length-1;
-  document.getElementById('sep-warn').style.display=separable?'block':'none';
+  document.getElementById('sep-warn').style.display=sepNow?'block':'none';   // shown when the data ARE separable
   updateAlphaCritDisplay();
   render();
 }

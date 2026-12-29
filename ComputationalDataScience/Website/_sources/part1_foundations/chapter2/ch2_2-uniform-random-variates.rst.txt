@@ -388,7 +388,7 @@ The most infamous example of LCG failure is **RANDU**, developed by IBM in the 1
 
    X_{n+1} = 65539 \cdot X_n \mod 2^{31}
 
-RANDU satisfies Hull-Dobell conditions and achieves full period :math:`2^{31}`. It was fast and convenient. It was also catastrophically bad.
+RANDU is a *multiplicative* LCG (:math:`c = 0`), so the Hull-Dobell theorem does not apply to it. Condition 1 fails because :math:`\gcd(0, 2^{31}) = 2^{31} \neq 1`, and condition 3 fails because :math:`a - 1 = 65538` is not divisible by 4. RANDU therefore cannot reach period :math:`2^{31}`. With an odd seed its period is :math:`2^{29} = m/4 \approx 5.4 \times 10^8`, the largest possible for a multiplicative generator modulo a power of 2 (it is reached because :math:`65539 \equiv 3 \pmod 8`). It was fast and convenient. It was also catastrophically bad.
 
 The problem lies in an algebraic relationship. Note that :math:`65539 = 2^{16} + 3`. A little algebra shows:
 
@@ -2319,7 +2319,7 @@ These exercises progressively build your understanding of pseudo-random number g
          print(f"\n{'Property':<25} {'RANDU':>20} {'PCG64':>20}")
          print("-" * 65)
          print(f"{'Lattice structure':<25} {'15 planes':>20} {'None':>20}")
-         print(f"{'Period':<25} {'~2³¹':>20} {'2¹²⁸':>20}")
+         print(f"{'Period':<25} {'2²⁹':>20} {'2¹²⁸':>20}")
          print(f"{'Statistical tests':<25} {'Fails':>20} {'Passes all':>20}")
          print(f"{'Recommendation':<25} {'NEVER USE':>20} {'Safe to use':>20}")
 
@@ -2329,12 +2329,12 @@ These exercises progressively build your understanding of pseudo-random number g
          PCG64 VS RANDU SUMMARY
          ============================================================
 
-         Property                              RANDU                PCG64
+         Property                                 RANDU                PCG64
          -----------------------------------------------------------------
-         Lattice structure                  15 planes                 None
-         Period                                 ~2³¹                 2¹²⁸
-         Statistical tests                     Fails           Passes all
-         Recommendation                    NEVER USE          Safe to use
+         Lattice structure                    15 planes                 None
+         Period                                     2²⁹                 2¹²⁸
+         Statistical tests                        Fails           Passes all
+         Recommendation                       NEVER USE          Safe to use
 
       **Key Takeaways:**
 
@@ -2901,7 +2901,7 @@ These exercises progressively build your understanding of pseudo-random number g
            • However, sequential seeding is not a general independence guarantee.
            • SeedSequence.spawn() is the recommended, portable method.
 
-      **Part (e): Complete Parallel Monte Carlo with ProcessPoolExecutor**
+      **Part (e): Complete Parallel Monte Carlo with a Pool of Workers**
 
       The goal is (i) reproducibility and (ii) independence across workers. We will:
 
@@ -2913,7 +2913,7 @@ These exercises progressively build your understanding of pseudo-random number g
 
       .. code-block:: python
 
-         from concurrent.futures import ProcessPoolExecutor
+         from concurrent.futures import ThreadPoolExecutor
 
          def pi_worker(child_seed, n_points):
              """
@@ -2933,7 +2933,7 @@ These exercises progressively build your understanding of pseudo-random number g
              ss = SeedSequence(master_seed)
              child_seeds = ss.spawn(n_workers)
 
-             with ProcessPoolExecutor(max_workers=n_workers) as ex:
+             with ThreadPoolExecutor(max_workers=n_workers) as ex:
                  futures = [
                      ex.submit(pi_worker, child_seeds[i], n_points_per_worker)
                      for i in range(n_workers)
@@ -2956,9 +2956,16 @@ These exercises progressively build your understanding of pseudo-random number g
          print(f"Run 2: pi_hat = {pi2:.6f} (inside={inside2}, n={n2})")
          print(f"\nIdentical outputs (same master seed): {pi1 == pi2 and inside1 == inside2}")
 
+         # Is the estimate reasonable? Compare its error with its standard error.
+         p_hat = inside1 / n1
+         se = 4.0 * np.sqrt(p_hat * (1 - p_hat) / n1)
+         print(f"\nStandard error of pi_hat: {se:.5f}")
+         print(f"Error of run 1: {abs(pi1 - np.pi):.5f} = {abs(pi1 - np.pi) / se:.2f} standard errors")
+
          # Show sensitivity to master seed
          pi3, inside3, n3 = parallel_pi(master_seed=20251226, n_workers=4, n_points_per_worker=500_000)
          print(f"\nDifferent master seed: pi_hat = {pi3:.6f} (inside={inside3}, n={n3})")
+         print(f"Error: {abs(pi3 - np.pi):.5f} = {abs(pi3 - np.pi) / se:.2f} standard errors")
 
       .. code-block:: text
 
@@ -2971,13 +2978,27 @@ These exercises progressively build your understanding of pseudo-random number g
 
          Identical outputs (same master seed): True
 
+         Standard error of pi_hat: 0.00116
+         Error of run 1: 0.00098 = 0.84 standard errors
+
          Different master seed: pi_hat = 3.142620 (inside=1571310, n=2000000)
+         Error: 0.00103 = 0.89 standard errors
 
       **Interpretation and Checks:**
 
       - **Reproducibility**: With the same master seed, the parallel estimate is bit-for-bit identical across runs.
       - **Independence by construction**: Each worker's stream is derived from an independent child ``SeedSequence``.
+      - **A reasonable estimate**: Both estimates fall within one standard error of :math:`\pi`. The standard error is :math:`4\sqrt{\hat{p}(1-\hat{p})/n} \approx 0.0012` for :math:`n = 2{,}000{,}000` points.
       - **Monte Carlo error**: The standard error of :math:`\hat{\pi}` scales as :math:`O(n^{-1/2})`, so doubling total points reduces error by about :math:`\sqrt{2}`.
+
+      .. admonition:: Why threads and not processes?
+         :class: note
+
+         ``ThreadPoolExecutor`` runs the same way in a script and in a Jupyter notebook on Windows, macOS and Linux. NumPy releases Python's global interpreter lock while it generates and sums large arrays, so the four workers do run at the same time.
+
+         ``ProcessPoolExecutor`` gives the same numbers, but it is easy to get wrong. On Windows and macOS (and on Linux from Python 3.14) each worker process starts a fresh interpreter that must *import* ``pi_worker``. The function then has to live in a ``.py`` file that the notebook imports, and a script must call ``parallel_pi`` under ``if __name__ == "__main__":``. Without both, the pool fails with ``BrokenProcessPool``. Processes are worth that care when the worker is pure Python code, which holds the lock.
+
+         The seeding pattern is the same either way: one child ``SeedSequence`` per worker.
 
       **Key Takeaways:**
 

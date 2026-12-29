@@ -232,7 +232,7 @@ This additivity has profound implications: *more data means more information*. S
    :align: center
    :width: 100%
 
-   **Figure 3.2.3**: Fisher information as log-likelihood curvature. (a) High information (:math:`I = 4.0`): a sharply peaked log-likelihood means small changes in :math:`\theta` produce large changes in :math:`\ell`—the data strongly constrain the parameter. (b) Low information (:math:`I = 0.44`): a broad peak indicates the data are consistent with many parameter values. (c) For the Bernoulli distribution, :math:`I(p) = 1/[p(1-p)]` is minimized at :math:`p = 0.5`, where the outcome is most uncertain and each observation is most informative about :math:`p`.
+   **Figure 3.2.3**: Fisher information as log-likelihood curvature. (a) High information (:math:`I = 4.0`): a sharply peaked log-likelihood means small changes in :math:`\theta` produce large changes in :math:`\ell`—the data strongly constrain the parameter. (b) Low information (:math:`I = 0.44`): a broad peak indicates the data are consistent with many parameter values. (c) For the Bernoulli distribution, :math:`I(p) = 1/[p(1-p)]` is smallest at :math:`p = 0.5` (:math:`I = 4`) and grows without bound as :math:`p` approaches 0 or 1. Where the outcome is most uncertain, each observation is *least* informative about :math:`p`, which is why :math:`\text{Var}(\hat{p}) = p(1-p)/n` is largest at :math:`p = 0.5`.
 
 
 Multivariate Fisher Information
@@ -745,7 +745,7 @@ For production code, ``scipy.optimize`` provides robust, well-tested optimizatio
 .. code-block:: python
 
    import numpy as np
-   from scipy import optimize, stats
+   from scipy import optimize, special, stats
 
    def mle_gamma_scipy(x):
        """
@@ -769,7 +769,7 @@ For production code, ``scipy.optimize`` provides robust, well-tested optimizatio
            if alpha <= 0 or beta <= 0:
                return np.inf
            # Gamma log-likelihood (rate parameterization)
-           return -(n * alpha * np.log(beta) - n * np.log(special.gamma(alpha))
+           return -(n * alpha * np.log(beta) - n * special.gammaln(alpha)
                     + (alpha - 1) * np.sum(np.log(x)) - beta * np.sum(x))
 
        # Method of moments starting values
@@ -787,9 +787,13 @@ For production code, ``scipy.optimize`` provides robust, well-tested optimizatio
            bounds=[(1e-10, None), (1e-10, None)]
        )
 
-       # Standard errors via numerical Hessian
-       hess_inv = result.hess_inv.todense() if hasattr(result.hess_inv, 'todense') else result.hess_inv
-       se = np.sqrt(np.diag(hess_inv))
+       # Standard errors from the observed information J(θ̂) at the MLE.
+       # (result.hess_inv is only the optimizer's running approximation to the
+       # inverse Hessian; it can be far from J(θ̂)⁻¹, so it is not used here.)
+       a_hat, b_hat = result.x
+       J = n * np.array([[special.polygamma(1, a_hat), -1 / b_hat],
+                         [-1 / b_hat, a_hat / b_hat**2]])
+       se = np.sqrt(np.diag(np.linalg.inv(J)))
 
        return {
            'alpha_hat': result.x[0],
@@ -2249,8 +2253,8 @@ These exercises build your understanding of maximum likelihood estimation from a
    a. **Bernoulli information**: For :math:`X \sim \text{Bernoulli}(p)`:
 
       - Compute :math:`I(p)` using both definitions
-      - Show that information is maximized at :math:`p = 0.5`
-      - Interpret: why do extreme probabilities (near 0 or 1) provide less information?
+      - Show that information is *minimized* at :math:`p = 0.5` (check the second derivative)
+      - Interpret: why do probabilities near 0 or 1 give more information per observation?
 
    b. **Normal with both parameters unknown**: For :math:`X \sim \mathcal{N}(\mu, \sigma^2)`:
 
@@ -2315,19 +2319,22 @@ These exercises build your understanding of maximum likelihood estimation from a
              print("\n5. INFORMATION FUNCTION:")
              print("   I(p) = 1/[p(1-p)]")
 
-             # Find maximum
-             print("\n6. MAXIMUM INFORMATION:")
+             # Find the minimum
+             print("\n6. MINIMUM INFORMATION:")
              print("   dI/dp = d/dp [p(1-p)]^{-1}")
              print("         = -[p(1-p)]^{-2} × (1 - 2p)")
              print("   Setting to zero: 1 - 2p = 0  →  p* = 0.5")
+             print("   dI/dp < 0 for p < 0.5 and > 0 for p > 0.5; d²I/dp² = 32 > 0 at p = 0.5")
              print()
-             print("   I(0.5) = 1/[0.5 × 0.5] = 4  (maximum)")
+             print("   I(0.5) = 1/[0.5 × 0.5] = 4  (minimum); I(p) → ∞ as p → 0 or 1")
 
              print("\n7. INTERPRETATION:")
-             print("   - At p = 0.5, outcomes are most uncertain (max entropy)")
-             print("   - Each observation tells us the most about p")
-             print("   - At p near 0 or 1, outcomes are predictable")
-             print("   - Less information gained from each observation")
+             print("   - At p = 0.5, outcomes vary the most, so p̂ has its largest variance")
+             print("   - Each observation tells us the least about p")
+             print("   - At p near 0 or 1, outcomes are nearly constant and p̂ varies little")
+             print("   - More information per observation: Var(p̂) = p(1-p)/n is small")
+             print("   - High uncertainty about the next outcome (entropy) is not")
+             print("     high information about p")
 
              # Visualization
              p_grid = np.linspace(0.01, 0.99, 200)
@@ -2335,7 +2342,7 @@ These exercises build your understanding of maximum likelihood estimation from a
 
              fig, ax = plt.subplots(figsize=(10, 6))
              ax.plot(p_grid, I_p, 'b-', lw=2.5)
-             ax.axvline(x=0.5, color='red', linestyle='--', lw=1.5, label='p = 0.5 (maximum)')
+             ax.axvline(x=0.5, color='red', linestyle='--', lw=1.5, label='p = 0.5 (minimum)')
              ax.scatter([0.5], [4], color='red', s=100, zorder=5)
              ax.set_xlabel('p', fontsize=12)
              ax.set_ylabel('I(p)', fontsize=12)
@@ -2390,27 +2397,30 @@ These exercises build your understanding of maximum likelihood estimation from a
          5. INFORMATION FUNCTION:
             I(p) = 1/[p(1-p)]
 
-         6. MAXIMUM INFORMATION:
+         6. MINIMUM INFORMATION:
             dI/dp = d/dp [p(1-p)]^{-1}
                   = -[p(1-p)]^{-2} × (1 - 2p)
             Setting to zero: 1 - 2p = 0  →  p* = 0.5
+            dI/dp < 0 for p < 0.5 and > 0 for p > 0.5; d²I/dp² = 32 > 0 at p = 0.5
 
-            I(0.5) = 1/[0.5 × 0.5] = 4  (maximum)
+            I(0.5) = 1/[0.5 × 0.5] = 4  (minimum); I(p) → ∞ as p → 0 or 1
 
          7. INTERPRETATION:
-            - At p = 0.5, outcomes are most uncertain (max entropy)
-            - Each observation tells us the most about p
-            - At p near 0 or 1, outcomes are predictable
-            - Less information gained from each observation
+            - At p = 0.5, outcomes vary the most, so p̂ has its largest variance
+            - Each observation tells us the least about p
+            - At p near 0 or 1, outcomes are nearly constant and p̂ varies little
+            - More information per observation: Var(p̂) = p(1-p)/n is small
+            - High uncertainty about the next outcome (entropy) is not
+              high information about p
 
          8. INFORMATION VALUES:
-                p       I(p)   SE(p̂) for n=100
+                 p       I(p)     SE(p̂) for n=100
             ----------------------------------------
-              0.1      11.11               0.0300
-              0.2       6.25               0.0400
-              0.3       4.76               0.0458
-              0.4       4.17               0.0490
-              0.5       4.00               0.0500
+               0.1      11.11               0.0300
+               0.2       6.25               0.0400
+               0.3       4.76               0.0458
+               0.4       4.17               0.0490
+               0.5       4.00               0.0500
 
       **Part (b): Normal Information Matrix**
 

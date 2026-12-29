@@ -1057,17 +1057,24 @@
                         break;
                 }
                 
-                // KS statistic - proper calculation for both continuous and discrete
+                // KS statistic D_n = sup_x |F̂_n(x) - F(x)|, exact for continuous F and for
+                // integer-valued F. Tied sample values are one jump of the ECDF, and the
+                // comparison just left of a jump uses the left limit F(x-), which for an
+                // integer-valued distribution is F(x - 1). (The samples are sorted.)
+                const ksDiscrete = ['binomial', 'poisson', 'geometric', 'negativebinomial'].includes(dist);
                 let ksStatistic = 0;
-                for (let i = 0; i < samples.length; i++) {
+                for (let i = 0; i < samples.length; ) {
                     const x = samples[i];
-                    const cdfVal = trueCDF(x, dist, param1, param2);
-                    if (isFinite(cdfVal)) {
-                        // Check both sides of the ECDF step
-                        const d1 = Math.abs(cdfVal - i / n);       // left of the jump
-                        const d2 = Math.abs((i + 1) / n - cdfVal); // right of the jump
+                    let j = i;
+                    while (j < samples.length && samples[j] === x) j++;   // samples[i..j-1] are tied at x
+                    const cdfVal = trueCDF(x, dist, param1, param2);                             // F(x)
+                    const cdfLeft = ksDiscrete ? trueCDF(x - 1, dist, param1, param2) : cdfVal;  // F(x-)
+                    if (isFinite(cdfVal) && isFinite(cdfLeft)) {
+                        const d1 = Math.abs(cdfLeft - i / n);   // just left of x: the ECDF is i/n
+                        const d2 = Math.abs(j / n - cdfVal);    // at x: the ECDF is j/n
                         ksStatistic = Math.max(ksStatistic, d1, d2);
                     }
+                    i = j;
                 }
 
                 document.getElementById('nStat').textContent = n;
