@@ -341,11 +341,14 @@ document.addEventListener('DOMContentLoaded', function() {
     function(el) { el.removeAttribute('role'); }
   );
 
-  // ----- Force-download notebook .ipynb links -----
-  // GitHub Pages serves .ipynb with Content-Type: text/html, so browsers render the
-  // file inline instead of downloading it (and the download attribute is bypassed on a
-  // direct navigation). Intercept clicks and save the file as a blob so the Download
-  // buttons always download. CORS is open (access-control-allow-origin: *) so fetch works.
+  // ----- Download notebook .ipynb links -----
+  // The site's Jekyll build (the jekyll-jupyter-notebook plugin) turns every .ipynb into an
+  // HTML page, so github.io has no notebook file to hand out: an address ending in .ipynb
+  // answers with that page. The Download links therefore point at the notebook in the site
+  // repository (raw.githubusercontent.com). That host is another origin and sends text/plain,
+  // so the download attribute alone would show the file as text. Intercept the click, fetch
+  // the file (CORS is open there: access-control-allow-origin: *) and save it under its own
+  // name. A reply that is not a notebook is never saved as one.
   Array.prototype.forEach.call(document.querySelectorAll('a[href$=".ipynb"]'), function(a) {
     a.addEventListener('click', function(e) {
       // Respect modified clicks (open-in-new-tab, etc.) and already-handled events.
@@ -355,9 +358,14 @@ document.addEventListener('DOMContentLoaded', function() {
       var name = a.getAttribute('download') || url.split('/').pop().split('?')[0];
       fetch(url).then(function(r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.blob();
-      }).then(function(blob) {
-        var objUrl = URL.createObjectURL(blob);
+        return r.arrayBuffer();
+      }).then(function(buf) {
+        // A notebook is a JSON object, so its first character is "{". A web page starts with "<".
+        var head = new Uint8Array(buf, 0, Math.min(buf.byteLength, 64));
+        var i = (head[0] === 0xEF && head[1] === 0xBB && head[2] === 0xBF) ? 3 : 0;
+        while (i < head.length && (head[i] === 0x20 || head[i] === 0x09 || head[i] === 0x0A || head[i] === 0x0D)) i++;
+        if (head[i] !== 0x7B) throw new Error('not a notebook');
+        var objUrl = URL.createObjectURL(new Blob([buf], { type: 'application/x-ipynb+json' }));
         var tmp = document.createElement('a');
         tmp.href = objUrl;
         tmp.download = name;
